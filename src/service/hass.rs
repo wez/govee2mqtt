@@ -263,8 +263,8 @@ struct HassLightCommand {
 }
 
 /// The maximum accepted transition duration, in seconds. HA itself allows
-/// arbitrarily large values; we clamp so that a stray number cannot hold
-/// the device coordinator open essentially forever.
+/// arbitrarily large values; we clamp so that a stray number cannot keep
+/// a transition task running essentially forever.
 const TRANSITION_MAX_SECONDS: f64 = 3600.0;
 /// Govee's LAN API guidance says consecutive commands should be at least
 /// a second apart; we never send ramp steps any faster than this.
@@ -347,24 +347,34 @@ pub fn ramp_values(from: u8, to: u8, steps: usize) -> Vec<u8> {
 /// than the brightness ramp on the devices this was designed against
 /// (e.g. H1630 bar light), and power on/off keeps whatever natural fade
 /// the device itself applies.
+///
+/// The ramp runs in its own task and takes the device permit for each
+/// step rather than for its whole duration, so that other commands for
+/// the device are not held up behind it. It stops as soon as a control
+/// request newer than `generation` has been made for the device.
 async fn ramp_brightness(
     state: &StateHandle,
-    device: &ServiceDevice,
+    device_id: &str,
+    generation: u64,
     from: u8,
     to: u8,
     duration: Duration,
 ) -> anyhow::Result<()> {
     let (steps, interval) = transition_plan(duration);
     let values = ramp_values(from, to, steps);
-    log::info!(
-        "Transitioning {device} brightness {from} -> {to} over {duration:?} in {steps} steps"
-    );
 
     for value in values {
         if interval > Duration::ZERO {
             tokio::time::sleep(interval).await;
         }
-        state.device_set_brightness(device, value).await?;
+        let Some(device) = state
+            .resolve_device_for_transition(device_id, generation)
+            .await?
+        else {
+            log::info!("Transition for {device_id} was superseded by a newer command");
+            return Ok(());
+        };
+        state.device_set_brightness(&device, value).await?;
     }
     Ok(())
 }
@@ -439,9 +449,18 @@ async fn mqtt_light_command(
                 .map(|s| s.brightness)
                 .unwrap_or(1);
 
-            ramp_brightness(&state, &device, from, target, duration)
-                .await
-                .context("mqtt_light_command: ramp_brightness")?;
+            log::info!("Transitioning {device} brightness {from} -> {target} over {duration:?}");
+
+            let state = state.clone();
+            let device_id = device.id.clone();
+            let generation = device.control_generation();
+            tokio::spawn(async move {
+                if let Err(err) =
+                    ramp_brightness(&state, &device_id, generation, from, target, duration).await
+                {
+                    log::error!("Transition for {device_id} failed: {err:#}");
+                }
+            });
             return Ok(());
         }
         if transition.is_some() {
