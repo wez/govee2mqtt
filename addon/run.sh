@@ -83,6 +83,10 @@ if bashio::config.has_value scan ; then
   export GOVEE_LAN_SCAN="$(bashio::config scan)"
 fi
 
+if bashio::config.has_value prefer_lan_scenes ; then
+  export GOVEE_PREFER_LAN_SCENES="$(bashio::config prefer_lan_scenes)"
+fi
+
 if bashio::config.has_value temperature_scale ; then
   export GOVEE_TEMPERATURE_SCALE="$(bashio::config temperature_scale)"
 fi

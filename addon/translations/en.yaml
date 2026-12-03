@@ -89,6 +89,14 @@ configuration:
       global broadcast address 255.255.255.255. To be honest, if
       multicast-UDP doesn't work, this isn't likely to work any
       better.
+  prefer_lan_scenes:
+    name: Prefer the LAN API for scenes
+    description: >-
+      When an API key is configured, scenes are applied via Govee's
+      cloud by default. Enable this to send scenes from the scene
+      catalog via the LAN API first, falling back to the cloud if that
+      fails. Some models do not play every scene correctly via the
+      LAN API, so check your scenes after enabling it.
 
 
 
