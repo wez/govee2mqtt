@@ -2,7 +2,8 @@ use crate::ble::NotifyHumidifierNightlightParams;
 use crate::commands::serve::POLL_INTERVAL;
 use crate::lan_api::{DeviceColor, DeviceStatus as LanDeviceStatus, LanDevice};
 use crate::platform_api::{
-    DeviceCapability, DeviceCapabilityState, DeviceType, HttpDeviceInfo, HttpDeviceState,
+    DeviceCapability, DeviceCapabilityKind, DeviceCapabilityState, DeviceParameters, DeviceType,
+    HttpDeviceInfo, HttpDeviceState,
 };
 use crate::service::quirks::{resolve_quirk, Quirk, BULB};
 use chrono::{DateTime, Utc};
@@ -444,6 +445,30 @@ impl Device {
         )
     }
 
+    /// Returns true if the device answered a LAN status query recently.
+    /// The periodic poller queries LAN devices about every 30 seconds,
+    /// so a status that is older than `max_age` suggests that the
+    /// device is currently not reachable via the LAN.
+    pub fn lan_status_is_recent(&self, max_age: chrono::Duration) -> bool {
+        self.last_lan_device_status_update
+            .map(|updated| Utc::now() - updated <= max_age)
+            .unwrap_or(false)
+    }
+
+    /// Returns true if `scene` names an option that the Platform API
+    /// device metadata itself defines as a scene, other than the regular
+    /// light scene catalog; for example a snapshot. The Platform API
+    /// resolves those names before the scene catalog, so they must not be
+    /// shadowed by a catalog scene of the same name sent via the LAN API.
+    pub fn has_inline_platform_scene(&self, scene: &str) -> bool {
+        let Some(info) = &self.http_device_info else {
+            return false;
+        };
+        info.capabilities
+            .iter()
+            .any(|cap| cap.instance != "lightScene" && scene_capability_has_option(cap, scene))
+    }
+
     pub fn avoid_platform_api(&self) -> bool {
         if let Some(quirk) = self.resolve_quirk() {
             if quirk.avoid_platform_api {
@@ -595,6 +620,22 @@ impl Device {
     }
 }
 
+/// Returns true if `cap` is a scene-like capability with an option
+/// named `scene`, compared the same way as PlatformApi::set_scene_by_name.
+pub fn scene_capability_has_option(cap: &DeviceCapability, scene: &str) -> bool {
+    matches!(
+        cap.kind,
+        DeviceCapabilityKind::DynamicScene
+            | DeviceCapabilityKind::DynamicSetting
+            | DeviceCapabilityKind::Mode
+    ) && match &cap.parameters {
+        Some(DeviceParameters::Enum { options }) => options
+            .iter()
+            .any(|opt| scene.eq_ignore_ascii_case(&opt.name)),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
@@ -609,5 +650,59 @@ mod test {
 
         let device = Device::new("H6127", "ce");
         assert_eq!(device.name(), "H6127_CE");
+    }
+
+    fn scene_cap(instance: &str, names: &[&str]) -> DeviceCapability {
+        serde_json::from_value(serde_json::json!({
+            "type": "devices.capabilities.dynamic_scene",
+            "instance": instance,
+            "parameters": {
+                "dataType": "ENUM",
+                "options": names
+                    .iter()
+                    .map(|n| serde_json::json!({"name": n, "value": 1}))
+                    .collect::<Vec<_>>(),
+            },
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn inline_platform_scene() {
+        let mut device = Device::new("H6871", "AA:BB:CC:DD:EE:FF:42:2A");
+        assert!(!device.has_inline_platform_scene("Aurora"));
+
+        device.http_device_info = Some(HttpDeviceInfo {
+            sku: "H6871".to_string(),
+            device: "AA:BB:CC:DD:EE:FF:42:2A".to_string(),
+            device_name: "Tree".to_string(),
+            device_type: DeviceType::Light,
+            capabilities: vec![
+                scene_cap("lightScene", &["Sunrise"]),
+                scene_cap("snapshot", &["Aurora"]),
+            ],
+        });
+        assert!(device.has_inline_platform_scene("Aurora"));
+        assert!(device.has_inline_platform_scene("aurora"));
+        // The regular scene catalog is not considered to be inline
+        assert!(!device.has_inline_platform_scene("Sunrise"));
+        assert!(!device.has_inline_platform_scene("Fireworks"));
+
+        let diy = scene_cap("diyScene", &["Christmas"]);
+        assert!(scene_capability_has_option(&diy, "christmas"));
+        assert!(!scene_capability_has_option(&diy, "Aurora"));
+    }
+
+    #[test]
+    fn lan_status_age() {
+        let mut device = Device::new("H6871", "AA:BB:CC:DD:EE:FF:42:2A");
+        let max_age = chrono::Duration::minutes(3);
+        assert!(!device.lan_status_is_recent(max_age));
+
+        device.last_lan_device_status_update = Some(Utc::now());
+        assert!(device.lan_status_is_recent(max_age));
+
+        device.last_lan_device_status_update = Some(Utc::now() - chrono::Duration::minutes(10));
+        assert!(!device.lan_status_is_recent(max_age));
     }
 }
