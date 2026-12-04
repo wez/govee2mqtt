@@ -10,6 +10,8 @@ use crate::undoc_api::GoveeUndocumentedApi;
 use anyhow::Context;
 use serde_json::Value as JsonValue;
 use std::collections::HashMap;
+use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::{MappedMutexGuard, Mutex, MutexGuard, Semaphore};
@@ -19,6 +21,7 @@ use tokio::time::{sleep, Duration};
 pub struct State {
     devices_by_id: Mutex<HashMap<String, Device>>,
     semaphore_by_id: Mutex<HashMap<String, Arc<Semaphore>>>,
+    lan_command_count_by_id: Mutex<HashMap<String, Arc<AtomicU64>>>,
     lan_client: Mutex<Option<LanClient>>,
     platform_client: Mutex<Option<GoveeApiClient>>,
     undoc_client: Mutex<Option<GoveeUndocumentedApi>>,
@@ -255,30 +258,74 @@ impl State {
         Ok(false)
     }
 
-    async fn poll_lan_api<F: Fn(&LanDeviceStatus) -> bool>(
+    /// Confirm a LAN command by polling the device's status, in the background.
+    ///
+    /// LAN commands get no reply, so we poll the device until its status
+    /// matches what was asked for, for up to 5 seconds. This used to run
+    /// while the caller held the device's control permit, so every command
+    /// blocked the next one for that device: for the full 5 s when the device
+    /// reports a different value than requested (eg: it clamps a colour
+    /// temperature outside its real range), and for 10 s when a status reply
+    /// was lost. A burst of commands from Home Assistant (a dimmer being
+    /// turned) then queued for minutes.
+    ///
+    /// The command now returns as soon as it has been sent. The confirmation
+    /// runs in its own task and still publishes the device's state when it
+    /// ends; a newer command for the same device supersedes it.
+    async fn poll_lan_api<F: Fn(&LanDeviceStatus) -> bool + Send + 'static>(
         self: &Arc<Self>,
         device: &LanDevice,
         acceptor: F,
     ) -> anyhow::Result<()> {
-        match self.get_lan_client().await {
-            Some(client) => {
-                let deadline = Instant::now() + Duration::from_secs(5);
-                while Instant::now() <= deadline {
-                    let status = client.query_status(device).await?;
-                    let accepted = (acceptor)(&status);
-                    self.device_mut(&device.sku, &device.device)
-                        .await
-                        .set_lan_device_status(status);
-                    if accepted {
-                        break;
+        let Some(client) = self.get_lan_client().await else {
+            anyhow::bail!("no lan client");
+        };
+        let counter = self.lan_command_counter(&device.device).await;
+        let generation = counter.fetch_add(1, Ordering::SeqCst) + 1;
+        let state = self.clone();
+        let device = device.clone();
+
+        tokio::spawn(async move {
+            let result = confirm_lan_status(
+                || client.query_status(&device),
+                acceptor,
+                || counter.load(Ordering::SeqCst) != generation,
+                |status| {
+                    let state = &state;
+                    let device = &device;
+                    async move {
+                        state
+                            .device_mut(&device.sku, &device.device)
+                            .await
+                            .set_lan_device_status(status);
                     }
-                    sleep(Duration::from_millis(100)).await;
+                },
+                LAN_CONFIRM_TIMEOUT,
+                LAN_CONFIRM_INTERVAL,
+            )
+            .await;
+            match result {
+                Ok(Confirmation::Superseded) => {}
+                Ok(Confirmation::Confirmed) | Ok(Confirmation::TimedOut) => {
+                    if let Err(err) = state.notify_of_state_change(&device.device).await {
+                        log::warn!("Notifying state change for {}: {err:#}", device.device);
+                    }
                 }
-                self.notify_of_state_change(&device.device).await?;
-                Ok(())
+                Err(err) => {
+                    log::warn!("Confirming LAN command for {}: {err:#}", device.device);
+                }
             }
-            None => anyhow::bail!("no lan client"),
-        }
+        });
+        Ok(())
+    }
+
+    async fn lan_command_counter(&self, id: &str) -> Arc<AtomicU64> {
+        self.lan_command_count_by_id
+            .lock()
+            .await
+            .entry(id.to_string())
+            .or_default()
+            .clone()
     }
 
     pub async fn device_control<V: Into<JsonValue>>(
@@ -323,7 +370,8 @@ impl State {
         if let Some(lan_dev) = &device.lan_device {
             log::info!("Using LAN API to set {device} light power state");
             lan_dev.send_turn(on).await?;
-            self.poll_lan_api(lan_dev, |status| status.on == on).await?;
+            self.poll_lan_api(lan_dev, move |status| status.on == on)
+                .await?;
             return Ok(());
         }
 
@@ -356,7 +404,8 @@ impl State {
         if let Some(lan_dev) = &device.lan_device {
             log::info!("Using LAN API to set {device} power state");
             lan_dev.send_turn(on).await?;
-            self.poll_lan_api(lan_dev, |status| status.on == on).await?;
+            self.poll_lan_api(lan_dev, move |status| status.on == on)
+                .await?;
             return Ok(());
         }
 
@@ -399,7 +448,7 @@ impl State {
         if let Some(lan_dev) = &device.lan_device {
             log::info!("Using LAN API to set {device} brightness");
             lan_dev.send_brightness(percent).await?;
-            self.poll_lan_api(lan_dev, |status| status.brightness == percent)
+            self.poll_lan_api(lan_dev, move |status| status.brightness == percent)
                 .await?;
             return Ok(());
         }
@@ -432,8 +481,10 @@ impl State {
         if let Some(lan_dev) = &device.lan_device {
             log::info!("Using LAN API to set {device} color temperature");
             lan_dev.send_color_temperature_kelvin(kelvin).await?;
-            self.poll_lan_api(lan_dev, |status| status.color_temperature_kelvin == kelvin)
-                .await?;
+            self.poll_lan_api(lan_dev, move |status| {
+                status.color_temperature_kelvin == kelvin
+            })
+            .await?;
             self.device_mut(&device.sku, &device.id)
                 .await
                 .set_active_scene(None);
@@ -539,7 +590,7 @@ impl State {
             let color = crate::lan_api::DeviceColor { r, g, b };
             log::info!("Using LAN API to set {device} color");
             lan_dev.send_color_rgb(color).await?;
-            self.poll_lan_api(lan_dev, |status| status.color == color)
+            self.poll_lan_api(lan_dev, move |status| status.color == color)
                 .await?;
             self.device_mut(&device.sku, &device.id)
                 .await
@@ -697,4 +748,178 @@ pub fn sort_and_dedup_scenes(mut scenes: Vec<String>) -> Vec<String> {
     scenes.sort_by_key(|s| s.to_ascii_lowercase());
     scenes.dedup();
     scenes
+}
+
+const LAN_CONFIRM_TIMEOUT: Duration = Duration::from_secs(5);
+const LAN_CONFIRM_INTERVAL: Duration = Duration::from_millis(100);
+
+#[derive(Debug, PartialEq, Eq)]
+enum Confirmation {
+    Confirmed,
+    TimedOut,
+    Superseded,
+}
+
+/// Poll `query` until `acceptor` accepts a status, `timeout` passes, or
+/// `superseded` reports that a newer command took over. Every status
+/// received is passed to `record`.
+async fn confirm_lan_status<Q, QF, A, S, R, RF>(
+    query: Q,
+    acceptor: A,
+    superseded: S,
+    record: R,
+    timeout: Duration,
+    interval: Duration,
+) -> anyhow::Result<Confirmation>
+where
+    Q: Fn() -> QF,
+    QF: Future<Output = anyhow::Result<LanDeviceStatus>>,
+    A: Fn(&LanDeviceStatus) -> bool,
+    S: Fn() -> bool,
+    R: Fn(LanDeviceStatus) -> RF,
+    RF: Future<Output = ()>,
+{
+    let deadline = Instant::now() + timeout;
+    while Instant::now() <= deadline {
+        if superseded() {
+            return Ok(Confirmation::Superseded);
+        }
+        let status = query().await?;
+        if superseded() {
+            return Ok(Confirmation::Superseded);
+        }
+        let accepted = acceptor(&status);
+        record(status).await;
+        if accepted {
+            return Ok(Confirmation::Confirmed);
+        }
+        sleep(interval).await;
+    }
+    Ok(Confirmation::TimedOut)
+}
+
+#[cfg(test)]
+mod lan_confirm_tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    fn status(brightness: u8) -> LanDeviceStatus {
+        LanDeviceStatus {
+            on: true,
+            brightness,
+            ..Default::default()
+        }
+    }
+
+    /// A device whose status reports `values` in turn, then the last forever.
+    fn device(
+        values: &'static [u8],
+    ) -> (
+        Arc<AtomicUsize>,
+        impl Fn() -> std::future::Ready<anyhow::Result<LanDeviceStatus>>,
+    ) {
+        let polls = Arc::new(AtomicUsize::new(0));
+        let counter = polls.clone();
+        let query = move || {
+            let n = counter.fetch_add(1, Ordering::SeqCst);
+            std::future::ready(Ok(status(values[n.min(values.len() - 1)])))
+        };
+        (polls, query)
+    }
+
+    async fn ignore(_: LanDeviceStatus) {}
+
+    #[tokio::test]
+    async fn confirms_when_the_device_reports_the_new_value() {
+        let (polls, query) = device(&[10, 10, 50]);
+        let result = confirm_lan_status(
+            query,
+            |s| s.brightness == 50,
+            || false,
+            ignore,
+            Duration::from_secs(1),
+            Duration::from_millis(1),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, Confirmation::Confirmed);
+        assert_eq!(polls.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn gives_up_when_the_device_never_matches() {
+        // eg: the device clamps a colour temperature outside its range
+        let (_, query) = device(&[10]);
+        let started = Instant::now();
+        let result = confirm_lan_status(
+            query,
+            |s| s.brightness == 50,
+            || false,
+            ignore,
+            Duration::from_millis(50),
+            Duration::from_millis(5),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, Confirmation::TimedOut);
+        assert!(started.elapsed() < Duration::from_millis(500));
+    }
+
+    #[tokio::test]
+    async fn stops_when_a_newer_command_supersedes_it() {
+        let (polls, query) = device(&[10]);
+        let newer = Arc::new(AtomicU64::new(1));
+        let check = newer.clone();
+        let result = confirm_lan_status(
+            query,
+            |s| s.brightness == 50,
+            move || {
+                // a newer command arrives after the second poll
+                check.fetch_add(1, Ordering::SeqCst) >= 2
+            },
+            ignore,
+            Duration::from_secs(5),
+            Duration::from_millis(1),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, Confirmation::Superseded);
+        assert!(polls.load(Ordering::SeqCst) <= 2);
+        drop(newer);
+    }
+
+    #[tokio::test]
+    async fn reports_a_lost_status_reply_as_an_error() {
+        let result = confirm_lan_status(
+            || std::future::ready(Err(anyhow::anyhow!("timed out waiting for status"))),
+            |_: &LanDeviceStatus| true,
+            || false,
+            ignore,
+            Duration::from_secs(5),
+            Duration::from_millis(1),
+        )
+        .await;
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn records_every_status_received() {
+        let (_, query) = device(&[10, 30, 50]);
+        let seen = Arc::new(Mutex::new(vec![]));
+        let result = confirm_lan_status(
+            query,
+            |s| s.brightness == 50,
+            || false,
+            |s: LanDeviceStatus| {
+                let seen = seen.clone();
+                async move { seen.lock().await.push(s.brightness) }
+            },
+            Duration::from_secs(1),
+            Duration::from_millis(1),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, Confirmation::Confirmed);
+        assert_eq!(*seen.lock().await, vec![10, 30, 50]);
+    }
 }
