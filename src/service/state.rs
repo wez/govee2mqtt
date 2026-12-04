@@ -370,7 +370,8 @@ impl State {
         if let Some(lan_dev) = &device.lan_device {
             log::info!("Using LAN API to set {device} light power state");
             lan_dev.send_turn(on).await?;
-            self.poll_lan_api(lan_dev, move |status| status.on == on).await?;
+            self.poll_lan_api(lan_dev, move |status| status.on == on)
+                .await?;
             return Ok(());
         }
 
@@ -403,7 +404,8 @@ impl State {
         if let Some(lan_dev) = &device.lan_device {
             log::info!("Using LAN API to set {device} power state");
             lan_dev.send_turn(on).await?;
-            self.poll_lan_api(lan_dev, move |status| status.on == on).await?;
+            self.poll_lan_api(lan_dev, move |status| status.on == on)
+                .await?;
             return Ok(());
         }
 
@@ -479,8 +481,10 @@ impl State {
         if let Some(lan_dev) = &device.lan_device {
             log::info!("Using LAN API to set {device} color temperature");
             lan_dev.send_color_temperature_kelvin(kelvin).await?;
-            self.poll_lan_api(lan_dev, move |status| status.color_temperature_kelvin == kelvin)
-                .await?;
+            self.poll_lan_api(lan_dev, move |status| {
+                status.color_temperature_kelvin == kelvin
+            })
+            .await?;
             self.device_mut(&device.sku, &device.id)
                 .await
                 .set_active_scene(None);
