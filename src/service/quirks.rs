@@ -183,6 +183,11 @@ fn load_quirks() -> HashMap<String, Quirk> {
         // Color temperature is more restrictive than the fallback range
         // <https://github.com/wez/govee2mqtt/issues/511>
         Quirk::lan_api_capable_light("H6022", BULB).with_color_temp_range(2700, 6500),
+        // The H60A6 ceiling light clamps colour temperature to 2700K - 6500K.
+        // With the LAN fallback range (2000, 9000), a request outside that is
+        // never confirmed, so its state is only published after the 5 s
+        // confirmation deadline. Otherwise the same as the LAN fallback.
+        Quirk::lan_api_capable_light("H60A6", BULB).with_color_temp_range(2700, 6500),
         Quirk::lan_api_capable_light("H610A", STRIP),
         // At the time of writing, the metadata
         // returned by Govee is completely bogus for this
@@ -348,4 +353,31 @@ fn load_quirks() -> HashMap<String, Quirk> {
 
 pub fn resolve_quirk(sku: &str) -> Option<&'static Quirk> {
     QUIRKS.get(sku)
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn h60a6_is_the_lan_fallback_with_its_real_color_temp_range() {
+        let quirk = resolve_quirk("H60A6").expect("H60A6 quirk");
+        assert_eq!(quirk.color_temp_range, Some((2700, 6500)));
+
+        // Everything else matches what an unknown LAN light gets
+        // (Device::resolve_quirk), so only the range changes.
+        let fallback = Quirk::light("H60A6", BULB).with_lan_api();
+        assert_eq!(quirk.icon, fallback.icon);
+        assert_eq!(quirk.device_type, fallback.device_type);
+        assert_eq!(quirk.supports_rgb, fallback.supports_rgb);
+        assert_eq!(quirk.supports_brightness, fallback.supports_brightness);
+        assert_eq!(quirk.lan_api_capable, fallback.lan_api_capable);
+        assert_eq!(quirk.iot_api_supported, fallback.iot_api_supported);
+        assert_eq!(quirk.avoid_platform_api, fallback.avoid_platform_api);
+        assert_eq!(quirk.ble_only, fallback.ble_only);
+        assert_eq!(
+            quirk.show_as_preset_buttons,
+            fallback.show_as_preset_buttons
+        );
+    }
 }
