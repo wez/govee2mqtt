@@ -1,7 +1,11 @@
 GetDeviceScenesResponse {
     request_id: "uuid",
-    code: 200,
-    message: "success",
+    code: Some(
+        200,
+    ),
+    message: Some(
+        "success",
+    ),
     payload: GetDeviceScenesResponsePayload {
         sku: "H6072",
         device: "AA:BB:CC:DD:EE:AA:BB:FF",

@@ -1,0 +1,40 @@
+{
+  "requestId": "uuid",
+  "msg": null,
+  "payload": {
+    "sku": "GeneralGroup",
+    "device": "12345678",
+    "capabilities": [
+      {
+        "type": "devices.capabilities.dynamic_scene",
+        "instance": "lightScene",
+        "parameters": {
+          "dataType": "ENUM",
+          "options": [
+            {
+              "name": "Bonfire",
+              "value": {
+                "id": 5,
+                "paramId": 0
+              }
+            },
+            {
+              "name": "Sunset glow",
+              "value": {
+                "id": 3,
+                "paramId": 0
+              }
+            },
+            {
+              "name": "Sandstorm",
+              "value": {
+                "id": 46,
+                "paramId": 0
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

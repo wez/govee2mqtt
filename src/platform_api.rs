@@ -541,9 +541,10 @@ impl GoveeApiClient {
 struct GetDeviceScenesResponse {
     #[serde(rename = "requestId")]
     pub request_id: String,
-    pub code: u32,
-    #[serde(rename = "msg")]
-    pub message: String,
+    #[serde(default)]
+    pub code: Option<u32>,
+    #[serde(rename = "msg", default)]
+    pub message: Option<String>,
     pub payload: GetDeviceScenesResponsePayload,
 }
 
@@ -981,8 +982,8 @@ pub fn from_json<T: serde::de::DeserializeOwned, S: AsRef<[u8]>>(text: S) -> any
 
 #[derive(Deserialize, Debug)]
 struct EmbeddedRequestStatus {
-    #[serde(alias = "msg")]
-    message: String,
+    #[serde(alias = "msg", default)]
+    message: Option<String>,
     #[serde(alias = "code")]
     status: u16,
 }
@@ -1018,7 +1019,7 @@ pub async fn json_body<T: serde::de::DeserializeOwned>(
                     content: format!(
                         "Request to {url} failed with code {code} {message}. Full response: {}",
                         String::from_utf8_lossy(&data),
-                        message = status.message
+                        message = status.message.as_deref().unwrap_or_default()
                     ),
                 })
                 .with_context(|| format!("parsing {url} response"));
@@ -1028,7 +1029,7 @@ pub async fn json_body<T: serde::de::DeserializeOwned>(
                 "Request to {url} failed with status={status} {message}. Full response was: {}",
                 String::from_utf8_lossy(&data),
                 status = status.status,
-                message = status.message,
+                message = status.message.as_deref().unwrap_or_default(),
             );
         }
     }
@@ -1116,6 +1117,22 @@ mod test {
     fn get_device_scenes() {
         let resp: GetDeviceScenesResponse = from_json(&SCENE_LIST).unwrap();
         k9::assert_matches_snapshot!(format!("{resp:#?}"));
+    }
+
+    #[test]
+    fn get_device_scenes_null_msg_without_code() {
+        let resp: GetDeviceScenesResponse =
+            from_json(&include_str!("../test-data/scenes-null-msg.json")).unwrap();
+        k9::assert_equal!(resp.message, None);
+        k9::assert_equal!(resp.code, None);
+        k9::assert_matches_snapshot!(format!("{resp:#?}"));
+    }
+
+    #[test]
+    fn embedded_request_status_null_msg() {
+        let status: EmbeddedRequestStatus = from_json(&r#"{"code":400,"msg":null}"#).unwrap();
+        k9::assert_equal!(status.status, 400);
+        k9::assert_equal!(status.message, None);
     }
 
     const GET_DEVICE_STATE_EXAMPLE: &str = include_str!("../test-data/get_device_state.json");

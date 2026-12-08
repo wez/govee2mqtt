@@ -1,0 +1,47 @@
+GetDeviceScenesResponse {
+    request_id: "uuid",
+    code: None,
+    message: None,
+    payload: GetDeviceScenesResponsePayload {
+        sku: "GeneralGroup",
+        device: "12345678",
+        capabilities: [
+            DeviceCapability {
+                kind: DynamicScene,
+                instance: "lightScene",
+                parameters: Some(
+                    Enum {
+                        options: [
+                            EnumOption {
+                                name: "Bonfire",
+                                value: Object {
+                                    "id": Number(5),
+                                    "paramId": Number(0),
+                                },
+                                extras: {},
+                            },
+                            EnumOption {
+                                name: "Sunset glow",
+                                value: Object {
+                                    "id": Number(3),
+                                    "paramId": Number(0),
+                                },
+                                extras: {},
+                            },
+                            EnumOption {
+                                name: "Sandstorm",
+                                value: Object {
+                                    "id": Number(46),
+                                    "paramId": Number(0),
+                                },
+                                extras: {},
+                            },
+                        ],
+                    },
+                ),
+                alarm_type: None,
+                event_state: None,
+            },
+        ],
+    },
+}
