@@ -541,9 +541,10 @@ impl GoveeApiClient {
 struct GetDeviceScenesResponse {
     #[serde(rename = "requestId")]
     pub request_id: String,
-    pub code: u32,
-    #[serde(rename = "msg")]
-    pub message: String,
+    #[serde(default)]
+    pub code: Option<u32>,
+    #[serde(default, rename = "msg")]
+    pub message: Option<String>,
     pub payload: GetDeviceScenesResponsePayload,
 }
 
@@ -1116,6 +1117,18 @@ mod test {
     fn get_device_scenes() {
         let resp: GetDeviceScenesResponse = from_json(&SCENE_LIST).unwrap();
         k9::assert_matches_snapshot!(format!("{resp:#?}"));
+    }
+
+    #[test]
+    fn get_device_scenes_null_msg_and_missing_code() {
+        let json = r#"{"requestId":"uuid","msg":null,"payload":{"sku":"GeneralGroup","device":"12345678","capabilities":[{"type":"devices.capabilities.dynamic_scene","instance":"lightScene","parameters":{"dataType":"ENUM","options":[{"name":"Bonfire","value":{"id":5,"paramId":0}},{"name":"Sunset glow","value":{"id":3,"paramId":0}}]}}]}}"#;
+        let resp: GetDeviceScenesResponse = from_json(json).unwrap();
+        k9::assert_equal!(resp.request_id, "uuid");
+        k9::assert_equal!(resp.code, None);
+        k9::assert_equal!(resp.message, None);
+        k9::assert_equal!(resp.payload.sku, "GeneralGroup");
+        k9::assert_equal!(resp.payload.device, "12345678");
+        k9::assert_equal!(resp.payload.capabilities.len(), 1);
     }
 
     const GET_DEVICE_STATE_EXAMPLE: &str = include_str!("../test-data/get_device_state.json");
