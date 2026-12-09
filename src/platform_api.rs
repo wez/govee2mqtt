@@ -229,8 +229,28 @@ impl GoveeApiClient {
     ) -> anyhow::Result<Vec<DeviceCapability>> {
         let mut result = vec![];
 
-        let scene_caps = self.get_device_scenes(device).await?;
-        let diy_caps = self.get_device_diy_scenes(device).await?;
+        let scene_caps = match self.get_device_scenes(device).await {
+            Ok(caps) => caps,
+            Err(err) => {
+                log::warn!(
+                    "get_device_scenes({} {}): {err:#}",
+                    device.sku,
+                    device.device
+                );
+                vec![]
+            }
+        };
+        let diy_caps = match self.get_device_diy_scenes(device).await {
+            Ok(caps) => caps,
+            Err(err) => {
+                log::warn!(
+                    "get_device_diy_scenes({} {}): {err:#}",
+                    device.sku,
+                    device.device
+                );
+                vec![]
+            }
+        };
         let undoc_caps =
             match GoveeUndocumentedApi::synthesize_platform_api_scene_list(&device.sku).await {
                 Ok(caps) => caps,
@@ -982,8 +1002,8 @@ pub fn from_json<T: serde::de::DeserializeOwned, S: AsRef<[u8]>>(text: S) -> any
 
 #[derive(Deserialize, Debug)]
 struct EmbeddedRequestStatus {
-    #[serde(alias = "msg")]
-    message: String,
+    #[serde(alias = "msg", default)]
+    message: Option<String>,
     #[serde(alias = "code")]
     status: u16,
 }
@@ -1013,13 +1033,13 @@ pub async fn json_body<T: serde::de::DeserializeOwned>(
 
     if let Ok(status) = from_json::<EmbeddedRequestStatus, _>(&data) {
         if status.status != reqwest::StatusCode::OK.as_u16() {
+            let message = status.message.as_deref().unwrap_or_default();
             if let Ok(code) = reqwest::StatusCode::from_u16(status.status) {
                 return Err(HttpRequestFailed {
                     status: code,
                     content: format!(
                         "Request to {url} failed with code {code} {message}. Full response: {}",
                         String::from_utf8_lossy(&data),
-                        message = status.message
                     ),
                 })
                 .with_context(|| format!("parsing {url} response"));
@@ -1029,7 +1049,6 @@ pub async fn json_body<T: serde::de::DeserializeOwned>(
                 "Request to {url} failed with status={status} {message}. Full response was: {}",
                 String::from_utf8_lossy(&data),
                 status = status.status,
-                message = status.message,
             );
         }
     }
@@ -1129,6 +1148,22 @@ mod test {
         k9::assert_equal!(resp.payload.sku, "GeneralGroup");
         k9::assert_equal!(resp.payload.device, "12345678");
         k9::assert_equal!(resp.payload.capabilities.len(), 1);
+    }
+
+    #[test]
+    fn embedded_request_status_null_and_missing_msg() {
+        let null_msg: EmbeddedRequestStatus = from_json(r#"{"code":400,"msg":null}"#).unwrap();
+        k9::assert_equal!(null_msg.status, 400);
+        k9::assert_equal!(null_msg.message, None);
+
+        let missing_msg: EmbeddedRequestStatus = from_json(r#"{"code":400}"#).unwrap();
+        k9::assert_equal!(missing_msg.status, 400);
+        k9::assert_equal!(missing_msg.message, None);
+
+        let with_msg: EmbeddedRequestStatus =
+            from_json(r#"{"code":400,"msg":"scene not supported"}"#).unwrap();
+        k9::assert_equal!(with_msg.status, 400);
+        k9::assert_equal!(with_msg.message.as_deref(), Some("scene not supported"));
     }
 
     const GET_DEVICE_STATE_EXAMPLE: &str = include_str!("../test-data/get_device_state.json");
