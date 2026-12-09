@@ -107,7 +107,15 @@ pub struct SceneModeSelect {
 
 impl SceneModeSelect {
     pub async fn new(device: &ServiceDevice, state: &StateHandle) -> anyhow::Result<Option<Self>> {
-        let scenes = state.device_list_scenes(device).await?;
+        // A failure to list scenes must not prevent the rest of the
+        // device's entities (and every other device) from registering.
+        let scenes = match state.device_list_scenes(device).await {
+            Ok(scenes) => scenes,
+            Err(err) => {
+                log::error!("Unable to list scenes for {device}: {err:#}");
+                vec![]
+            }
+        };
         if scenes.is_empty() {
             return Ok(None);
         }

@@ -1,7 +1,11 @@
 GetDeviceStateResponse {
     request_id: "uuid",
-    code: 200,
-    message: "success",
+    code: Some(
+        200,
+    ),
+    message: Some(
+        "success",
+    ),
     payload: HttpDeviceState {
         sku: "H7143",
         device: "52:8B:D4:AD:FC:45:5D:FE",

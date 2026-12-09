@@ -541,9 +541,12 @@ impl GoveeApiClient {
 struct GetDeviceScenesResponse {
     #[serde(rename = "requestId")]
     pub request_id: String,
-    pub code: u32,
-    #[serde(rename = "msg")]
-    pub message: String,
+    #[serde(default)]
+    pub code: Option<u32>,
+    /// Govee has been observed returning `"msg": null` (e.g. for
+    /// GeneralGroup scene lists), so this must tolerate null/absent.
+    #[serde(rename = "msg", default)]
+    pub message: Option<String>,
     pub payload: GetDeviceScenesResponsePayload,
 }
 
@@ -595,9 +598,12 @@ struct ControlDeviceCapability {
 struct ControlDeviceResponse {
     #[serde(rename = "requestId")]
     pub request_id: String,
-    pub code: u32,
-    #[serde(rename = "msg")]
-    pub message: String,
+    #[serde(default)]
+    pub code: Option<u32>,
+    /// Govee has been observed returning `"msg": null` (e.g. for
+    /// GeneralGroup scene lists), so this must tolerate null/absent.
+    #[serde(rename = "msg", default)]
+    pub message: Option<String>,
 
     pub capability: ControlDeviceResponseCapability,
 }
@@ -630,9 +636,12 @@ struct GetDeviceStateRequestPayload {
 struct GetDeviceStateResponse {
     #[serde(rename = "requestId")]
     pub request_id: String,
-    pub code: u32,
-    #[serde(rename = "msg")]
-    pub message: String,
+    #[serde(default)]
+    pub code: Option<u32>,
+    /// Govee has been observed returning `"msg": null` (e.g. for
+    /// GeneralGroup scene lists), so this must tolerate null/absent.
+    #[serde(rename = "msg", default)]
+    pub message: Option<String>,
     pub payload: HttpDeviceState,
 }
 
@@ -1116,6 +1125,20 @@ mod test {
     fn get_device_scenes() {
         let resp: GetDeviceScenesResponse = from_json(&SCENE_LIST).unwrap();
         k9::assert_matches_snapshot!(format!("{resp:#?}"));
+    }
+
+    /// Govee's API started returning this shape for GeneralGroup devices
+    /// (Govee app groups): `msg` is null and `code` is absent.
+    /// See https://github.com/wez/govee2mqtt/issues/763
+    #[test]
+    fn get_device_scenes_null_msg_no_code() {
+        let resp: GetDeviceScenesResponse = from_json(
+            r#"{"requestId":"uuid","msg":null,"payload":{"sku":"GeneralGroup","device":"1610317","capabilities":[{"type":"devices.capabilities.dynamic_scene","instance":"lightScene","parameters":{"dataType":"ENUM","options":[{"name":"Bonfire","value":{"id":5,"paramId":0}}]}}]}}"#,
+        )
+        .unwrap();
+        assert_eq!(resp.message, None);
+        assert_eq!(resp.code, None);
+        assert_eq!(resp.payload.capabilities.len(), 1);
     }
 
     const GET_DEVICE_STATE_EXAMPLE: &str = include_str!("../test-data/get_device_state.json");
