@@ -440,8 +440,8 @@ pub async fn run_one_click(
         iot.activate_one_click(item).await?;
     }
 
-    for feast_id in &item.feasts {
-        let id = feast_id.to_string();
+    for feast in &item.feasts {
+        let id = feast.id.to_string();
         let info = state
             .device_by_id(&id)
             .await

@@ -14,6 +14,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 use uuid::Uuid;
 
+mod feast;
+pub use feast::{FeastScene, OneClickFeast};
+
 // <https://github.com/constructorfleet/homebridge-ultimate-govee/blob/main/src/data/clients/RestClient.ts>
 
 const APP_VERSION: &str = "6.5.02";
@@ -419,7 +422,9 @@ impl GoveeUndocumentedApi {
         cache_get(
             CacheGetOptions {
                 topic: "undoc-api",
-                key: "one-click-shortcuts",
+                // v2: cached entries from before cmdVal was kept lack the
+                // DreamView scene, so don't reuse them.
+                key: "one-click-shortcuts-v2",
                 soft_ttl: ONE_DAY,
                 hard_ttl: ONE_WEEK,
                 negative_ttl: Duration::from_secs(1),
@@ -473,37 +478,47 @@ impl GoveeUndocumentedApi {
                 self.get_saved_one_click_shortcuts(&token).await?
             }
         };
-        let mut result = vec![];
+        Ok(parse_one_click_components(res))
+    }
+}
 
-        for group in res {
-            for oc in group.one_clicks {
-                if oc.iot_rules.is_empty() {
+/// Turn the one-click components from the exec-plat/home response
+/// into the list of one-clicks that we can run.
+pub fn parse_one_click_components(components: Vec<OneClickComponent>) -> Vec<ParsedOneClick> {
+    let mut result = vec![];
+
+    for group in components {
+        for oc in group.one_clicks {
+            if oc.iot_rules.is_empty() {
+                continue;
+            }
+
+            let name = format!("One-Click: {}: {}", group.name, oc.name);
+
+            let mut entries = vec![];
+            let mut feasts = vec![];
+            for rule in oc.iot_rules {
+                // DreamView / feast steps carry no IoT payload; the app
+                // starts them server-side. Keep the feast and the scene
+                // it chose so that we can run it via the Platform API.
+                if let Some(feast) = OneClickFeast::from_rule(&rule) {
+                    feasts.push(feast);
                     continue;
                 }
-
-                let name = format!("One-Click: {}: {}", group.name, oc.name);
-
-                let mut entries = vec![];
-                let mut feasts = vec![];
-                for rule in oc.iot_rules {
-                    if rule.device_obj.is_feast && rule.device_obj.feast_id != 0 {
-                        // DreamView / feast steps carry no IoT payload; the
-                        // app starts them server-side. Remember the feast id
-                        // so we can turn it on via the Platform API.
-                        feasts.push(rule.device_obj.feast_id);
-                        continue;
-                    }
-                    if let Some(topic) = rule.device_obj.topic {
-                        let msgs = rule.rule.into_iter().map(|r| r.iot_msg).collect();
-                        entries.push(ParsedOneClickEntry { topic, msgs });
-                    }
+                if let Some(topic) = rule.device_obj.topic {
+                    let msgs = rule.rule.into_iter().map(|r| r.iot_msg).collect();
+                    entries.push(ParsedOneClickEntry { topic, msgs });
                 }
-
-                result.push(ParsedOneClick { name, entries, feasts });
             }
+
+            result.push(ParsedOneClick {
+                name,
+                entries,
+                feasts,
+            });
         }
-        Ok(result)
     }
+    result
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -511,7 +526,7 @@ pub struct ParsedOneClick {
     pub name: String,
     pub entries: Vec<ParsedOneClickEntry>,
     #[serde(default)]
-    pub feasts: Vec<u64>,
+    pub feasts: Vec<OneClickFeast>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
