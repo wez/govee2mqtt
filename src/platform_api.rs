@@ -12,6 +12,8 @@ use std::collections::HashMap;
 use std::time::Duration;
 use thiserror::Error;
 
+mod scene_by_id;
+
 // This file implements the Govee Platform API V1 as described at:
 // <https://developer.govee.com/reference/get-you-devices>
 //
