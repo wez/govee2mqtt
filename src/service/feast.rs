@@ -1,4 +1,5 @@
 //! Run the DreamView (feast) steps of a one-click via the Platform API.
+use crate::platform_api::{GoveeApiClient, HttpDeviceInfo};
 use crate::service::state::StateHandle;
 use crate::undoc_api::OneClickFeast;
 use std::future::Future;
@@ -46,9 +47,30 @@ where
     )
 }
 
-/// Start a feast with the Effect its one-click chose. If we can't do
-/// that, fall back to just switching the feast on, which resumes the
-/// Effect it ran last.
+/// The Platform API calls a feast step makes; a trait so tests can fake them
+trait FeastControl {
+    async fn set_scene(&self, scene_id: u64) -> anyhow::Result<()>;
+    async fn power_on(&self) -> anyhow::Result<()>;
+}
+
+struct PlatformFeast<'a> {
+    client: &'a GoveeApiClient,
+    info: &'a HttpDeviceInfo,
+}
+
+impl FeastControl for PlatformFeast<'_> {
+    async fn set_scene(&self, scene_id: u64) -> anyhow::Result<()> {
+        self.client.set_scene_by_id(self.info, scene_id).await?;
+        Ok(())
+    }
+
+    async fn power_on(&self) -> anyhow::Result<()> {
+        self.client.set_power_state(self.info, true).await?;
+        Ok(())
+    }
+}
+
+/// Look up the feast's Platform API device, then run it
 async fn run_feast(
     state: &StateHandle,
     one_click: &str,
@@ -58,16 +80,34 @@ async fn run_feast(
     let info = state
         .device_by_id(&id)
         .await
-        .and_then(|d| d.http_device_info);
-    let Some(info) = info else {
-        log::warn!("one-click {one_click}: feast {id} not found in Platform API devices");
-        return Ok(());
-    };
+        .and_then(|d| d.http_device_info)
+        .ok_or_else(|| anyhow::anyhow!("not found in Platform API devices"))?;
     let client = state
         .get_platform_client()
         .await
         .ok_or_else(|| anyhow::anyhow!("Platform API client is not available"))?;
 
+    apply_feast(
+        one_click,
+        feast,
+        &PlatformFeast {
+            client: &client,
+            info: &info,
+        },
+    )
+    .await
+}
+
+/// Start a feast with the Effect its one-click chose. If we can't do
+/// that, fall back to just switching the feast on, which resumes the
+/// Effect it ran last. A scene that couldn't be set is an error even
+/// when the fallback worked, so callers don't report success.
+async fn apply_feast(
+    one_click: &str,
+    feast: &OneClickFeast,
+    ctl: &impl FeastControl,
+) -> anyhow::Result<()> {
+    let id = feast.id;
     match &feast.scene {
         Some(scene) if scene.is_set_scene() => {
             log::info!(
@@ -75,11 +115,24 @@ async fn run_feast(
                 scene.name,
                 scene.id
             );
-            match client.set_scene_by_id(&info, scene.id).await {
-                Ok(_) => return Ok(()),
-                Err(err) => log::warn!(
-                    "one-click {one_click}: feast {id} scene {} ({}) failed: {err:#}; \
-                     falling back to powerSwitch",
+            let Err(scene_err) = ctl.set_scene(scene.id).await else {
+                return Ok(());
+            };
+            log::warn!(
+                "one-click {one_click}: feast {id} scene {} ({}) failed: {scene_err:#}; \
+                 falling back to powerSwitch",
+                scene.name,
+                scene.id
+            );
+            match ctl.power_on().await {
+                Ok(()) => anyhow::bail!(
+                    "scene {} ({}) not set, powered on instead: {scene_err:#}",
+                    scene.name,
+                    scene.id
+                ),
+                Err(power_err) => anyhow::bail!(
+                    "scene {} ({}) not set: {scene_err:#}; \
+                     powerSwitch fallback also failed: {power_err:#}",
                     scene.name,
                     scene.id
                 ),
@@ -97,59 +150,8 @@ async fn run_feast(
     }
 
     log::info!("one-click {one_click}: turning on feast {id} via Platform API");
-    client.set_power_state(&info, true).await?;
-    Ok(())
+    ctl.power_on().await
 }
 
 #[cfg(test)]
-mod test {
-    use super::*;
-    use std::cell::RefCell;
-
-    fn feasts(ids: &[u64]) -> Vec<OneClickFeast> {
-        ids.iter()
-            .map(|&id| OneClickFeast { id, scene: None })
-            .collect()
-    }
-
-    #[tokio::test]
-    async fn all_ok() {
-        let ran = RefCell::new(vec![]);
-        let res = run_each("oc", &feasts(&[1, 2]), |f| {
-            ran.borrow_mut().push(f.id);
-            async { Ok(()) }
-        })
-        .await;
-        assert!(res.is_ok());
-        assert_eq!(*ran.borrow(), vec![1, 2]);
-    }
-
-    #[tokio::test]
-    async fn keeps_going_after_a_failure() {
-        let ran = RefCell::new(vec![]);
-        let res = run_each("oc", &feasts(&[1, 2, 3]), |f| {
-            ran.borrow_mut().push(f.id);
-            let id = f.id;
-            async move {
-                if id == 3 {
-                    Ok(())
-                } else {
-                    anyhow::bail!("boom {id}")
-                }
-            }
-        })
-        .await;
-        assert_eq!(*ran.borrow(), vec![1, 2, 3]);
-        let err = format!("{:#}", res.unwrap_err());
-        assert_eq!(
-            err,
-            "one-click oc: 2 of 3 feasts failed: feast 1: boom 1; feast 2: boom 2"
-        );
-    }
-
-    #[tokio::test]
-    async fn no_feasts_is_ok() {
-        let res = run_each("oc", &[], |_| async { anyhow::bail!("not called") }).await;
-        assert!(res.is_ok());
-    }
-}
+mod tests;
