@@ -484,14 +484,22 @@ impl GoveeUndocumentedApi {
                 let name = format!("One-Click: {}: {}", group.name, oc.name);
 
                 let mut entries = vec![];
+                let mut feasts = vec![];
                 for rule in oc.iot_rules {
+                    if rule.device_obj.is_feast && rule.device_obj.feast_id != 0 {
+                        // DreamView / feast steps carry no IoT payload; the
+                        // app starts them server-side. Remember the feast id
+                        // so we can turn it on via the Platform API.
+                        feasts.push(rule.device_obj.feast_id);
+                        continue;
+                    }
                     if let Some(topic) = rule.device_obj.topic {
                         let msgs = rule.rule.into_iter().map(|r| r.iot_msg).collect();
                         entries.push(ParsedOneClickEntry { topic, msgs });
                     }
                 }
 
-                result.push(ParsedOneClick { name, entries });
+                result.push(ParsedOneClick { name, entries, feasts });
             }
         }
         Ok(result)
@@ -502,6 +510,8 @@ impl GoveeUndocumentedApi {
 pub struct ParsedOneClick {
     pub name: String,
     pub entries: Vec<ParsedOneClickEntry>,
+    #[serde(default)]
+    pub feasts: Vec<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

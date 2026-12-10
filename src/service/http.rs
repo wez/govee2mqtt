@@ -214,13 +214,9 @@ async fn activate_one_click(
         .ok_or_else(|| anyhow::anyhow!("didn't find item {name}"))
         .map_err(not_found)?;
 
-    let iot = state
-        .get_iot_client()
+    crate::service::hass::run_one_click(&state, item)
         .await
-        .ok_or_else(|| anyhow::anyhow!("AWS IoT client is not available"))
         .map_err(generic)?;
-
-    iot.activate_one_click(item).await.map_err(generic)?;
 
     Ok(response_with_code(StatusCode::OK, "ok"))
 }

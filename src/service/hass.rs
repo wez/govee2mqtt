@@ -423,12 +423,41 @@ async fn mqtt_oneclick(
         .find(|item| item.name == name)
         .ok_or_else(|| anyhow::anyhow!("didn't find item {name}"))?;
 
-    let iot = state
-        .get_iot_client()
-        .await
-        .ok_or_else(|| anyhow::anyhow!("AWS IoT client is not available"))?;
+    run_one_click(&state, item).await
+}
 
-    iot.activate_one_click(item).await
+/// Run a parsed one-click: replay its IoT commands, then turn on any
+/// DreamView feasts it references via the Platform API.
+pub async fn run_one_click(
+    state: &StateHandle,
+    item: &crate::undoc_api::ParsedOneClick,
+) -> anyhow::Result<()> {
+    if !item.entries.is_empty() {
+        let iot = state
+            .get_iot_client()
+            .await
+            .ok_or_else(|| anyhow::anyhow!("AWS IoT client is not available"))?;
+        iot.activate_one_click(item).await?;
+    }
+
+    for feast_id in &item.feasts {
+        let id = feast_id.to_string();
+        let info = state
+            .device_by_id(&id)
+            .await
+            .and_then(|d| d.http_device_info);
+        let Some(info) = info else {
+            log::warn!("one-click {}: feast {id} not found in Platform API devices", item.name);
+            continue;
+        };
+        let client = state
+            .get_platform_client()
+            .await
+            .ok_or_else(|| anyhow::anyhow!("Platform API client is not available"))?;
+        log::info!("one-click {}: turning on feast {id} via Platform API", item.name);
+        client.set_power_state(&info, true).await?;
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
