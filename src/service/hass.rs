@@ -440,10 +440,7 @@ pub async fn run_one_click(
         iot.activate_one_click(item).await?;
     }
 
-    for feast in &item.feasts {
-        crate::service::feast::run_feast(state, &item.name, feast).await?;
-    }
-    Ok(())
+    crate::service::feast::run_feasts(state, &item.name, &item.feasts).await
 }
 
 #[derive(Deserialize)]
