@@ -112,19 +112,16 @@ OneClickResponse {
                                     wifi_hard_version: Some(
                                         "1.00.01",
                                     ),
+                                    segment_count: None,
+                                    device_install_count: None,
+                                    gateway_id: None,
                                 },
                                 rule: [
                                     OneClickIotRuleEntry {
                                         blue_msg: Null,
                                         cmd_type: 0,
-                                        cmd_val: OneClickIotRuleEntryCmd {
-                                            open: Some(
-                                                0,
-                                            ),
-                                            scenes_code: None,
-                                            scence_id: None,
-                                            scenes_str: None,
-                                            scence_param_id: None,
+                                        cmd_val: Object {
+                                            "open": Number(0),
                                         },
                                         device_type: 2,
                                         iot_msg: Object {
@@ -139,10 +136,17 @@ OneClickResponse {
                                                 "type": Number(1),
                                             },
                                         },
+                                        effect: None,
                                     },
                                 ],
+                                cmd_group: None,
                             },
                         ],
+                        component_id: None,
+                        action_type: None,
+                        source_type: None,
+                        all_sort: None,
+                        update_time: None,
                     },
                     OneClick {
                         name: "Turn on the tv light",
@@ -220,19 +224,16 @@ OneClickResponse {
                                     wifi_hard_version: Some(
                                         "1.00.01",
                                     ),
+                                    segment_count: None,
+                                    device_install_count: None,
+                                    gateway_id: None,
                                 },
                                 rule: [
                                     OneClickIotRuleEntry {
                                         blue_msg: Null,
                                         cmd_type: 0,
-                                        cmd_val: OneClickIotRuleEntryCmd {
-                                            open: Some(
-                                                1,
-                                            ),
-                                            scenes_code: None,
-                                            scence_id: None,
-                                            scenes_str: None,
-                                            scence_param_id: None,
+                                        cmd_val: Object {
+                                            "open": Number(1),
                                         },
                                         device_type: 2,
                                         iot_msg: Object {
@@ -247,10 +248,17 @@ OneClickResponse {
                                                 "type": Number(1),
                                             },
                                         },
+                                        effect: None,
                                     },
                                 ],
+                                cmd_group: None,
                             },
                         ],
+                        component_id: None,
+                        action_type: None,
+                        source_type: None,
+                        all_sort: None,
+                        update_time: None,
                     },
                 ],
             },

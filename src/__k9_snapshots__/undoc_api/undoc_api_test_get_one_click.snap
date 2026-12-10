@@ -112,6 +112,9 @@ OneClickResponse {
                                     wifi_hard_version: Some(
                                         "1.00.10",
                                     ),
+                                    segment_count: None,
+                                    device_install_count: None,
+                                    gateway_id: None,
                                 },
                                 rule: [
                                     OneClickIotRuleEntry {
@@ -120,14 +123,8 @@ OneClickResponse {
                                             "type": String("switch"),
                                         },
                                         cmd_type: 0,
-                                        cmd_val: OneClickIotRuleEntryCmd {
-                                            open: Some(
-                                                1,
-                                            ),
-                                            scenes_code: None,
-                                            scence_id: None,
-                                            scenes_str: None,
-                                            scence_param_id: None,
+                                        cmd_val: Object {
+                                            "open": Number(1),
                                         },
                                         device_type: 2,
                                         iot_msg: Object {
@@ -142,6 +139,7 @@ OneClickResponse {
                                                 "type": Number(1),
                                             },
                                         },
+                                        effect: None,
                                     },
                                     OneClickIotRuleEntry {
                                         blue_msg: Object {
@@ -151,20 +149,11 @@ OneClickResponse {
                                             "type": String("scene"),
                                         },
                                         cmd_type: 3,
-                                        cmd_val: OneClickIotRuleEntryCmd {
-                                            open: None,
-                                            scenes_code: Some(
-                                                2099,
-                                            ),
-                                            scence_id: Some(
-                                                1606,
-                                            ),
-                                            scenes_str: Some(
-                                                "Sunrise",
-                                            ),
-                                            scence_param_id: Some(
-                                                1681,
-                                            ),
+                                        cmd_val: Object {
+                                            "scenceId": Number(1606),
+                                            "scenceParamId": Number(1681),
+                                            "scenesCode": Number(2099),
+                                            "scenesStr": String("Sunrise"),
                                         },
                                         device_type: 2,
                                         iot_msg: Object {
@@ -189,10 +178,17 @@ OneClickResponse {
                                                 "type": Number(1),
                                             },
                                         },
+                                        effect: None,
                                     },
                                 ],
+                                cmd_group: None,
                             },
                         ],
+                        component_id: None,
+                        action_type: None,
+                        source_type: None,
+                        all_sort: None,
+                        update_time: None,
                     },
                 ],
             },
@@ -261,6 +257,11 @@ OneClickResponse {
                         group_id: 0,
                         group_name: "",
                         iot_rules: [],
+                        component_id: None,
+                        action_type: None,
+                        source_type: None,
+                        all_sort: None,
+                        update_time: None,
                     },
                 ],
             },

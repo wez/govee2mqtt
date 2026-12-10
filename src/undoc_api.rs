@@ -660,6 +660,12 @@ pub struct OneClick {
     pub group_name: String,
     #[serde(default)]
     pub iot_rules: Vec<OneClickIotRule>,
+    // Fields seen in newer exec-plat/home responses
+    pub component_id: Option<u64>,
+    pub action_type: Option<i64>,
+    pub source_type: Option<i64>,
+    pub all_sort: Option<JsonValue>,
+    pub update_time: Option<u64>,
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone)]
@@ -668,6 +674,7 @@ pub struct OneClick {
 pub struct OneClickIotRule {
     pub device_obj: OneClickIotRuleDevice,
     pub rule: Vec<OneClickIotRuleEntry>,
+    pub cmd_group: Option<i64>,
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone)]
@@ -677,22 +684,13 @@ pub struct OneClickIotRuleEntry {
     #[serde(deserialize_with = "embedded_json", serialize_with = "as_json")]
     pub blue_msg: JsonValue,
     pub cmd_type: u64,
-    #[serde(deserialize_with = "embedded_json", serialize_with = "as_json")]
-    pub cmd_val: OneClickIotRuleEntryCmd,
+    /// The shape depends on cmd_type; see feast.rs for cmdType 52
+    #[serde(deserialize_with = "embedded_json_lenient", serialize_with = "as_json")]
+    pub cmd_val: JsonValue,
     pub device_type: u32,
     #[serde(deserialize_with = "embedded_json", serialize_with = "as_json")]
     pub iot_msg: JsonValue,
-}
-
-#[derive(Deserialize, Serialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-#[cfg_attr(debug_assertions, serde(deny_unknown_fields))]
-pub struct OneClickIotRuleEntryCmd {
-    pub open: Option<u32>,
-    pub scenes_code: Option<u16>,
-    pub scence_id: Option<u16>,
-    pub scenes_str: Option<String>,
-    pub scence_param_id: Option<u16>,
+    pub effect: Option<JsonValue>,
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone)]
@@ -732,6 +730,11 @@ pub struct OneClickIotRuleDevice {
     pub version_soft: Option<String>,
     pub wifi_soft_version: Option<String>,
     pub wifi_hard_version: Option<String>,
+
+    // Fields seen in newer exec-plat/home responses
+    pub segment_count: Option<u64>,
+    pub device_install_count: Option<u64>,
+    pub gateway_id: Option<u64>,
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone)]
@@ -945,6 +948,19 @@ pub fn embedded_json<'de, T: DeserializeOwned, D: serde::de::Deserializer<'de>>(
             "{} {e:#} while processing embedded json text {s}",
             std::any::type_name::<T>()
         ))
+    })
+}
+
+/// Like embedded_json, but never fails: cmdVal and friends vary in shape,
+/// and one odd value must not break the whole response. Text that isn't
+/// JSON is kept as a JSON string; empty text becomes null.
+pub fn embedded_json_lenient<'de, D: serde::de::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<JsonValue, D::Error> {
+    Ok(match JsonValue::deserialize(deserializer)? {
+        JsonValue::String(s) if s.is_empty() => JsonValue::Null,
+        JsonValue::String(s) => serde_json::from_str(&s).unwrap_or(JsonValue::String(s)),
+        other => other,
     })
 }
 
