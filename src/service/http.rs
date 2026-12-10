@@ -214,7 +214,7 @@ async fn activate_one_click(
         .ok_or_else(|| anyhow::anyhow!("didn't find item {name}"))
         .map_err(not_found)?;
 
-    crate::service::hass::run_one_click(&state, item)
+    crate::service::one_click::run_one_click(&state, item)
         .await
         .map_err(generic)?;
 

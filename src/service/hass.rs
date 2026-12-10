@@ -423,24 +423,7 @@ async fn mqtt_oneclick(
         .find(|item| item.name == name)
         .ok_or_else(|| anyhow::anyhow!("didn't find item {name}"))?;
 
-    run_one_click(&state, item).await
-}
-
-/// Run a parsed one-click: replay its IoT commands, then start any
-/// DreamView feasts it references via the Platform API.
-pub async fn run_one_click(
-    state: &StateHandle,
-    item: &crate::undoc_api::ParsedOneClick,
-) -> anyhow::Result<()> {
-    if !item.entries.is_empty() {
-        let iot = state
-            .get_iot_client()
-            .await
-            .ok_or_else(|| anyhow::anyhow!("AWS IoT client is not available"))?;
-        iot.activate_one_click(item).await?;
-    }
-
-    crate::service::feast::run_feasts(state, &item.name, &item.feasts).await
+    crate::service::one_click::run_one_click(&state, item).await
 }
 
 #[derive(Deserialize)]
