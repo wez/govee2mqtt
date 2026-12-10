@@ -87,6 +87,21 @@ pub fn choose_light_scene_value(
     }
 }
 
+/// A 200 reply whose capability `state.status` is not "success" is a
+/// failed control call. The status lives in the response's `state`
+/// object; a reply with no status string is not treated as a failure.
+fn check_control_status(
+    resp: ControlDeviceResponseCapability,
+    id: u64,
+) -> anyhow::Result<ControlDeviceResponseCapability> {
+    match resp.state.get("status").and_then(JsonValue::as_str) {
+        Some(status) if !status.eq_ignore_ascii_case("success") => {
+            anyhow::bail!("scene id {id} control returned status {status:?}")
+        }
+        _ => Ok(resp),
+    }
+}
+
 impl GoveeApiClient {
     /// Set the lightScene with this id. The scene list only supplies the
     /// paramId; the control call is sent even if the list lacks the id.
@@ -98,8 +113,10 @@ impl GoveeApiClient {
         let listed = self.fetch_device_scenes(device).await;
         let name = format!("{} {}", device.sku, device.device);
         let value = choose_light_scene_value(listed, id, &name);
-        self.control_device(device, &light_scene_capability(), value)
-            .await
+        let resp = self
+            .control_device(device, &light_scene_capability(), value)
+            .await?;
+        check_control_status(resp, id)
     }
 }
 
@@ -178,5 +195,22 @@ mod test {
         let cap = light_scene_capability();
         assert_eq!(cap.kind, DeviceCapabilityKind::DynamicScene);
         assert_eq!(cap.instance, "lightScene");
+    }
+
+    fn control_resp(state: JsonValue) -> ControlDeviceResponseCapability {
+        from_json(
+            &json!({"type":"devices.capabilities.dynamic_scene","instance":"lightScene",
+                    "value":{"id":5,"paramId":0},"state":state})
+            .to_string(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn non_success_status_is_an_error() {
+        let err = check_control_status(control_resp(json!({"status":"failure"})), 5).unwrap_err();
+        let text = format!("{err:#}");
+        assert!(text.contains("failure") && text.contains('5'), "{text}");
+        assert!(check_control_status(control_resp(json!({"status":"success"})), 5).is_ok());
     }
 }
