@@ -541,3 +541,6 @@ fn refresh_transactions(value: &mut serde_json::Value) {
         _ => {}
     }
 }
+
+#[cfg(test)]
+mod tests;
