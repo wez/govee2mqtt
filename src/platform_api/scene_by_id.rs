@@ -1,12 +1,16 @@
 //! Set a lightScene by its numeric id rather than by its name.
 //!
-//! DreamView one-clicks name their Effect by scene id, so we look that
-//! id up in the device's cached /device/scenes list and send it with
-//! control_device. fetch_device_scenes is used rather than
-//! get_device_scenes because feast groups may not advertise the
-//! dynamic_scene capability that get_device_scenes requires. The DIY
-//! and undoc scene sources that get_scene_caps adds are skipped: DIY
-//! returns 400 for groups, and neither lists DreamView Effects.
+//! DreamView one-clicks name their Effect by scene id. Live-verified:
+//! POST /device/control with capability dynamic_scene / lightScene and
+//! value `{"id": <id>, "paramId": 0}` switches a feast group's Effect
+//! even when /device/scenes does not list that id. So we try the
+//! device's cached scene list only to pick up the right paramId, and
+//! send the control call whether or not that lookup worked: an empty
+//! list, a failed or negatively cached fetch, or an id missing from the
+//! list is logged and the id is sent with paramId 0. Only a failure of
+//! the control call itself is returned as an error. fetch_device_scenes
+//! is used rather than get_device_scenes because feast groups may not
+//! advertise the dynamic_scene capability that get_device_scenes needs.
 use super::{
     ControlDeviceResponseCapability, DeviceCapability, DeviceCapabilityKind, DeviceParameters,
     GoveeApiClient, HttpDeviceInfo,
@@ -42,22 +46,60 @@ pub fn find_light_scene_by_id(
     None
 }
 
+/// The lightScene capability to send the control call for. The list may
+/// not have it for feast groups, so it is built here, not looked up.
+fn light_scene_capability() -> DeviceCapability {
+    DeviceCapability {
+        kind: DeviceCapabilityKind::DynamicScene,
+        instance: LIGHT_SCENE.to_string(),
+        parameters: None,
+        alarm_type: None,
+        event_state: None,
+    }
+}
+
+/// Choose the lightScene value to send. A scene list that has the id
+/// supplies its paramId; a list that is empty, failed to fetch or lacks
+/// the id gives `{"id": id, "paramId": 0}`. Never an error.
+pub fn choose_light_scene_value(
+    listed: anyhow::Result<Vec<DeviceCapability>>,
+    id: u64,
+    device: &str,
+) -> JsonValue {
+    match listed {
+        Ok(caps) => match find_light_scene_by_id(&caps, id) {
+            Some((_, value)) => value,
+            None => {
+                log::debug!(
+                    "scene id {id} is not in the {LIGHT_SCENE} list for {device}; \
+                     sending it with paramId 0"
+                );
+                json!({"id": id, "paramId": 0})
+            }
+        },
+        Err(err) => {
+            log::warn!(
+                "scene list for {device} unavailable ({err:#}); \
+                 sending scene id {id} with paramId 0"
+            );
+            json!({"id": id, "paramId": 0})
+        }
+    }
+}
+
 impl GoveeApiClient {
-    /// Set the lightScene with this id, if the device's scene list has it
+    /// Set the lightScene with this id. The scene list only supplies the
+    /// paramId; the control call is sent even if the list lacks the id.
     pub async fn set_scene_by_id(
         &self,
         device: &HttpDeviceInfo,
         id: u64,
     ) -> anyhow::Result<ControlDeviceResponseCapability> {
-        let caps = self.fetch_device_scenes(device).await?;
-        let Some((cap, value)) = find_light_scene_by_id(&caps, id) else {
-            anyhow::bail!(
-                "scene id {id} is not in the {LIGHT_SCENE} list for {} {}",
-                device.sku,
-                device.device
-            );
-        };
-        self.control_device(device, cap, value).await
+        let listed = self.fetch_device_scenes(device).await;
+        let name = format!("{} {}", device.sku, device.device);
+        let value = choose_light_scene_value(listed, id, &name);
+        self.control_device(device, &light_scene_capability(), value)
+            .await
     }
 }
 
@@ -105,5 +147,36 @@ mod test {
     fn unknown_id_is_none() {
         assert!(find_light_scene_by_id(&caps(), 4242).is_none());
         assert!(find_light_scene_by_id(&[], 5).is_none());
+    }
+
+    #[test]
+    fn empty_list_sends_param_id_0() {
+        let value = choose_light_scene_value(Ok(vec![]), 5, "dev");
+        assert_eq!(value, json!({"id": 5, "paramId": 0}));
+    }
+
+    #[test]
+    fn fetch_error_sends_param_id_0() {
+        let value = choose_light_scene_value(Err(anyhow::anyhow!("negatively cached")), 61, "dev");
+        assert_eq!(value, json!({"id": 61, "paramId": 0}));
+    }
+
+    #[test]
+    fn id_missing_from_list_sends_param_id_0() {
+        let value = choose_light_scene_value(Ok(caps()), 4242, "dev");
+        assert_eq!(value, json!({"id": 4242, "paramId": 0}));
+    }
+
+    #[test]
+    fn list_with_id_uses_its_param_id() {
+        let value = choose_light_scene_value(Ok(caps()), 1606, "dev");
+        assert_eq!(value, json!({"id": 1606, "paramId": 1681}));
+    }
+
+    #[test]
+    fn built_capability_is_dynamic_scene_light_scene() {
+        let cap = light_scene_capability();
+        assert_eq!(cap.kind, DeviceCapabilityKind::DynamicScene);
+        assert_eq!(cap.instance, "lightScene");
     }
 }
