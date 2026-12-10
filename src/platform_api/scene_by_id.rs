@@ -1,10 +1,12 @@
 //! Set a lightScene by its numeric id rather than by its name.
 //!
 //! DreamView one-clicks name their Effect by scene id, so we look that
-//! id up in the device's cached /device/scenes list (get_device_scenes)
-//! and send it with control_device. The DIY and undoc scene sources that
-//! get_scene_caps adds are skipped: DIY returns 400 for groups, and
-//! neither lists DreamView Effects.
+//! id up in the device's cached /device/scenes list and send it with
+//! control_device. fetch_device_scenes is used rather than
+//! get_device_scenes because feast groups may not advertise the
+//! dynamic_scene capability that get_device_scenes requires. The DIY
+//! and undoc scene sources that get_scene_caps adds are skipped: DIY
+//! returns 400 for groups, and neither lists DreamView Effects.
 use super::{
     ControlDeviceResponseCapability, DeviceCapability, DeviceCapabilityKind, DeviceParameters,
     GoveeApiClient, HttpDeviceInfo,
@@ -47,7 +49,7 @@ impl GoveeApiClient {
         device: &HttpDeviceInfo,
         id: u64,
     ) -> anyhow::Result<ControlDeviceResponseCapability> {
-        let caps = self.get_device_scenes(device).await?;
+        let caps = self.fetch_device_scenes(device).await?;
         let Some((cap, value)) = find_light_scene_by_id(&caps, id) else {
             anyhow::bail!(
                 "scene id {id} is not in the {LIGHT_SCENE} list for {} {}",
