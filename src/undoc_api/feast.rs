@@ -89,6 +89,19 @@ mod test {
         parse_one_click_components(resp.data.components)
     }
 
+    /// Parse the fixture after `patch` edits Scene A's feast rule
+    fn feast_one_click_patched(patch: impl FnOnce(&mut JsonValue)) -> ParsedOneClick {
+        let text = include_str!("../../test-data/undoc-one-click-feast.json");
+        let mut doc: JsonValue = serde_json::from_str(text).unwrap();
+        // oneClicks[0] is Scene A
+        let rule = &mut doc["data"]["components"][0]["oneClicks"][0]["iotRules"][0];
+        assert_eq!(rule["rule"][0]["cmdType"], 52);
+        patch(rule);
+        let resp: OneClickResponse = from_json(doc.to_string()).unwrap();
+        let items = parse_one_click_components(resp.data.components);
+        by_name(&items, ": Scene A").clone()
+    }
+
     fn by_name<'a>(items: &'a [ParsedOneClick], name: &str) -> &'a ParsedOneClick {
         items.iter().find(|i| i.name.ends_with(name)).unwrap()
     }
@@ -159,16 +172,8 @@ mod test {
 
     #[test]
     fn null_or_garbage_cmd_val_parses_with_no_scene() {
-        let text = include_str!("../../test-data/undoc-one-click-feast.json");
         for cmd_val in [JsonValue::Null, json!(""), json!("garbage{")] {
-            let mut doc: JsonValue = serde_json::from_str(text).unwrap();
-            // oneClicks[0] is Scene A
-            let rule = &mut doc["data"]["components"][0]["oneClicks"][0]["iotRules"][0]["rule"][0];
-            assert_eq!(rule["cmdType"], 52);
-            rule["cmdVal"] = cmd_val;
-            let resp: OneClickResponse = from_json(doc.to_string()).unwrap();
-            let items = parse_one_click_components(resp.data.components);
-            let item = by_name(&items, ": Scene A");
+            let item = feast_one_click_patched(|rule| rule["rule"][0]["cmdVal"] = cmd_val);
             assert_eq!(
                 item.feasts,
                 vec![OneClickFeast {
@@ -177,5 +182,43 @@ mod test {
                 }]
             );
         }
+    }
+
+    #[test]
+    fn feast_without_cmd_type_52_has_no_scene() {
+        let item = feast_one_click_patched(|rule| rule["rule"][0]["cmdType"] = json!(0));
+        assert_eq!(
+            item.feasts,
+            vec![OneClickFeast {
+                id: 4242,
+                scene: None,
+            }]
+        );
+    }
+
+    #[test]
+    fn finds_cmd_type_52_after_other_entries() {
+        let item = feast_one_click_patched(|rule| {
+            let entries = rule["rule"].as_array_mut().unwrap();
+            let mut other = entries[0].clone();
+            other["cmdType"] = json!(0);
+            other["cmdVal"] = json!("{\"open\":1}");
+            entries.insert(0, other);
+        });
+        assert_eq!(item.feasts[0].scene, scene(2, 5, "Scene One"));
+    }
+
+    #[test]
+    fn feast_id_zero_is_not_a_feast() {
+        let item = feast_one_click_patched(|rule| rule["deviceObj"]["feastId"] = json!(0));
+        assert!(item.feasts.is_empty());
+        // and with no topic it is not an IoT entry either
+        assert!(item.entries.is_empty());
+    }
+
+    #[test]
+    fn non_feast_rule_is_not_a_feast() {
+        let item = feast_one_click_patched(|rule| rule["deviceObj"]["isFeast"] = json!(0));
+        assert!(item.feasts.is_empty());
     }
 }
