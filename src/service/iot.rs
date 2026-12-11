@@ -212,10 +212,14 @@ impl IotClient {
     pub async fn activate_one_click(&self, item: &ParsedOneClick) -> anyhow::Result<()> {
         for entry in &item.entries {
             for command in &entry.msgs {
+                // Govee IoT dedupes on transaction; the stored one-click
+                // transactions are stale, so mint fresh ones per publish.
+                let mut command = command.clone();
+                refresh_transactions(&mut command);
                 self.client
                     .publish(
                         entry.topic.as_str(),
-                        serde_json::to_string(command)?,
+                        serde_json::to_string(&command)?,
                         QoS::AtMostOnce,
                         false,
                     )
@@ -509,3 +513,34 @@ async fn run_iot_subscriber(
     }
     Ok(())
 }
+
+fn new_transaction() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("unix epoch in the past")
+        .as_micros() as u64;
+    let prev = LAST.fetch_max(now, Ordering::Relaxed);
+    let value = if prev >= now { LAST.fetch_add(1, Ordering::Relaxed) + 1 } else { now };
+    format!("v_{value}")
+}
+
+fn refresh_transactions(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (k, v) in map.iter_mut() {
+                if k == "transaction" && v.is_string() {
+                    *v = serde_json::Value::String(new_transaction());
+                } else {
+                    refresh_transactions(v);
+                }
+            }
+        }
+        serde_json::Value::Array(arr) => arr.iter_mut().for_each(refresh_transactions),
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -456,8 +456,23 @@ impl GoveeUndocumentedApi {
     }
 
     pub async fn parse_one_clicks(&self) -> anyhow::Result<Vec<ParsedOneClick>> {
-        let token = self.login_community().await?;
-        let res = self.get_saved_one_click_shortcuts(&token).await?;
+        // community-api.govee.com no longer resolves; use the app account
+        // token first and fall back to the community login.
+        let res = match self.login_account_cached().await {
+            Ok(acct) => match self.get_saved_one_click_shortcuts(&acct.token).await {
+                Ok(res) => res,
+                Err(err) => {
+                    log::warn!("one-clicks via account token failed: {err:#}; trying community login");
+                    let token = self.login_community().await?;
+                    self.get_saved_one_click_shortcuts(&token).await?
+                }
+            },
+            Err(err) => {
+                log::warn!("account login failed: {err:#}; trying community login");
+                let token = self.login_community().await?;
+                self.get_saved_one_click_shortcuts(&token).await?
+            }
+        };
         let mut result = vec![];
 
         for group in res {
