@@ -423,12 +423,7 @@ async fn mqtt_oneclick(
         .find(|item| item.name == name)
         .ok_or_else(|| anyhow::anyhow!("didn't find item {name}"))?;
 
-    let iot = state
-        .get_iot_client()
-        .await
-        .ok_or_else(|| anyhow::anyhow!("AWS IoT client is not available"))?;
-
-    iot.activate_one_click(item).await
+    crate::service::one_click::run_one_click(&state, item).await
 }
 
 #[derive(Deserialize)]

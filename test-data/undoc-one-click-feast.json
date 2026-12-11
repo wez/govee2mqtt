@@ -1,0 +1,250 @@
+{
+ "status": 200,
+ "message": "Success",
+ "data": {
+  "components": [
+   {
+    "componentId": 1,
+    "name": "Default",
+    "type": 1,
+    "canManage": 0,
+    "canDisable": 0,
+    "oneClicks": [
+     {
+      "componentId": 1,
+      "name": "Scene A",
+      "planType": 0,
+      "siriEngineId": 0,
+      "presetId": 1,
+      "groupName": "",
+      "groupId": 0,
+      "desc": "",
+      "presetState": 0,
+      "type": 0,
+      "actionType": 0,
+      "sourceType": 0,
+      "allSort": null,
+      "iotRules": [
+       {
+        "cmdGroup": 0,
+        "deviceObj": {
+         "name": null,
+         "sku": null,
+         "device": null,
+         "spec": null,
+         "topic": null,
+         "bleName": null,
+         "bleAddress": null,
+         "versionSoft": null,
+         "versionHard": null,
+         "wifiSoftVersion": null,
+         "wifiHardVersion": null,
+         "goodsType": null,
+         "pactType": null,
+         "pactCode": null,
+         "subDevices": null,
+         "ic": null,
+         "ic_sub_1": null,
+         "ic_sub_2": null,
+         "segmentCount": null,
+         "subDevice": "",
+         "settings": null,
+         "feastId": 4242,
+         "feastName": "Group 1",
+         "feastType": 3,
+         "isFeast": 1,
+         "subDeviceNum": 0,
+         "deviceSplicingStatus": 0,
+         "deviceInstallCount": 0,
+         "gatewayId": null
+        },
+        "rule": [
+         {
+          "cmdType": 52,
+          "deviceType": 0,
+          "cmdVal": "{\"feastId\":4242,\"imgUrl\":\"\",\"opType\":2,\"twoSceneId\":5,\"twoSceneName\":\"Scene One\",\"voiceBtnOn\":true,\"voiceCode\":-1}",
+          "iotMsg": "{}",
+          "blueMsg": "{}",
+          "effect": null
+         }
+        ]
+       }
+      ],
+      "execRules": [],
+      "updateTime": 1
+     },
+     {
+      "componentId": 1,
+      "name": "Scene B",
+      "planType": 0,
+      "siriEngineId": 0,
+      "presetId": 2,
+      "groupName": "",
+      "groupId": 0,
+      "desc": "",
+      "presetState": 0,
+      "type": 0,
+      "actionType": 0,
+      "sourceType": 0,
+      "allSort": null,
+      "iotRules": [
+       {
+        "cmdGroup": 0,
+        "deviceObj": {
+         "name": null,
+         "sku": null,
+         "device": null,
+         "spec": null,
+         "topic": null,
+         "bleName": null,
+         "bleAddress": null,
+         "versionSoft": null,
+         "versionHard": null,
+         "wifiSoftVersion": null,
+         "wifiHardVersion": null,
+         "goodsType": null,
+         "pactType": null,
+         "pactCode": null,
+         "subDevices": null,
+         "ic": null,
+         "ic_sub_1": null,
+         "ic_sub_2": null,
+         "segmentCount": null,
+         "subDevice": "",
+         "settings": null,
+         "feastId": 4242,
+         "feastName": "Group 1",
+         "feastType": 3,
+         "isFeast": 1,
+         "subDeviceNum": 0,
+         "deviceSplicingStatus": 0,
+         "deviceInstallCount": 0,
+         "gatewayId": null
+        },
+        "rule": [
+         {
+          "cmdType": 52,
+          "deviceType": 0,
+          "cmdVal": "{\"feastId\":4242,\"imgUrl\":\"\",\"opType\":2,\"twoSceneId\":61,\"twoSceneName\":\"Scene Two\",\"voiceBtnOn\":true,\"voiceCode\":-1}",
+          "iotMsg": "{}",
+          "blueMsg": "{}",
+          "effect": null
+         }
+        ]
+       }
+      ],
+      "execRules": [],
+      "updateTime": 1
+     },
+     {
+      "componentId": 1,
+      "name": "Scene G",
+      "planType": 0,
+      "siriEngineId": 0,
+      "presetId": 3,
+      "groupName": "",
+      "groupId": 0,
+      "desc": "",
+      "presetState": 0,
+      "type": 0,
+      "actionType": 0,
+      "sourceType": 0,
+      "allSort": null,
+      "iotRules": [
+       {
+        "cmdGroup": 0,
+        "deviceObj": {
+         "name": "Light 1",
+         "sku": "H0000",
+         "device": "test-device-0001",
+         "spec": null,
+         "topic": "GD/TOPIC-0001",
+         "bleName": null,
+         "bleAddress": null,
+         "versionSoft": null,
+         "versionHard": null,
+         "wifiSoftVersion": null,
+         "wifiHardVersion": null,
+         "goodsType": null,
+         "pactType": null,
+         "pactCode": null,
+         "subDevices": null,
+         "ic": null,
+         "ic_sub_1": null,
+         "ic_sub_2": null,
+         "segmentCount": null,
+         "subDevice": "",
+         "settings": null,
+         "feastId": 0,
+         "feastName": "",
+         "feastType": 0,
+         "isFeast": 0,
+         "subDeviceNum": 0,
+         "deviceSplicingStatus": 0,
+         "deviceInstallCount": 0,
+         "gatewayId": null
+        },
+        "rule": [
+         {
+          "cmdType": 0,
+          "deviceType": 0,
+          "cmdVal": "{\"open\":1}",
+          "iotMsg": "{\"msg\":{\"cmd\":\"turn\",\"data\":{\"val\":1},\"cmdVersion\":0,\"type\":1}}",
+          "blueMsg": "{}",
+          "effect": null
+         }
+        ]
+       },
+       {
+        "cmdGroup": 0,
+        "deviceObj": {
+         "name": "Light 2",
+         "sku": "H0000",
+         "device": "test-device-0002",
+         "spec": null,
+         "topic": "GD/TOPIC-0002",
+         "bleName": null,
+         "bleAddress": null,
+         "versionSoft": null,
+         "versionHard": null,
+         "wifiSoftVersion": null,
+         "wifiHardVersion": null,
+         "goodsType": null,
+         "pactType": null,
+         "pactCode": null,
+         "subDevices": null,
+         "ic": null,
+         "ic_sub_1": null,
+         "ic_sub_2": null,
+         "segmentCount": null,
+         "subDevice": "",
+         "settings": null,
+         "feastId": 0,
+         "feastName": "",
+         "feastType": 0,
+         "isFeast": 0,
+         "subDeviceNum": 0,
+         "deviceSplicingStatus": 0,
+         "deviceInstallCount": 0,
+         "gatewayId": null
+        },
+        "rule": [
+         {
+          "cmdType": 0,
+          "deviceType": 0,
+          "cmdVal": "{\"open\":1}",
+          "iotMsg": "{\"msg\":{\"cmd\":\"turn\",\"data\":{\"val\":1},\"cmdVersion\":0,\"type\":1}}",
+          "blueMsg": "{}",
+          "effect": null
+         }
+        ]
+       }
+      ],
+      "execRules": [],
+      "updateTime": 1
+     }
+    ]
+   }
+  ]
+ }
+}

@@ -14,6 +14,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 use uuid::Uuid;
 
+mod feast;
+pub use feast::{FeastScene, OneClickFeast};
+
 // <https://github.com/constructorfleet/homebridge-ultimate-govee/blob/main/src/data/clients/RestClient.ts>
 
 const APP_VERSION: &str = "6.5.02";
@@ -419,7 +422,9 @@ impl GoveeUndocumentedApi {
         cache_get(
             CacheGetOptions {
                 topic: "undoc-api",
-                key: "one-click-shortcuts",
+                // v2: cached entries from before cmdVal was kept lack the
+                // DreamView scene, so don't reuse them.
+                key: "one-click-shortcuts-v2",
                 soft_ttl: ONE_DAY,
                 hard_ttl: ONE_WEEK,
                 negative_ttl: Duration::from_secs(1),
@@ -456,37 +461,72 @@ impl GoveeUndocumentedApi {
     }
 
     pub async fn parse_one_clicks(&self) -> anyhow::Result<Vec<ParsedOneClick>> {
-        let token = self.login_community().await?;
-        let res = self.get_saved_one_click_shortcuts(&token).await?;
-        let mut result = vec![];
+        // community-api.govee.com no longer resolves; use the app account
+        // token first and fall back to the community login.
+        let res = match self.login_account_cached().await {
+            Ok(acct) => match self.get_saved_one_click_shortcuts(&acct.token).await {
+                Ok(res) => res,
+                Err(err) => {
+                    log::warn!("one-clicks via account token failed: {err:#}; trying community login");
+                    let token = self.login_community().await?;
+                    self.get_saved_one_click_shortcuts(&token).await?
+                }
+            },
+            Err(err) => {
+                log::warn!("account login failed: {err:#}; trying community login");
+                let token = self.login_community().await?;
+                self.get_saved_one_click_shortcuts(&token).await?
+            }
+        };
+        Ok(parse_one_click_components(res))
+    }
+}
 
-        for group in res {
-            for oc in group.one_clicks {
-                if oc.iot_rules.is_empty() {
+/// Turn the one-click components from the exec-plat/home response
+/// into the list of one-clicks that we can run.
+pub fn parse_one_click_components(components: Vec<OneClickComponent>) -> Vec<ParsedOneClick> {
+    let mut result = vec![];
+
+    for group in components {
+        for oc in group.one_clicks {
+            if oc.iot_rules.is_empty() {
+                continue;
+            }
+
+            let name = format!("One-Click: {}: {}", group.name, oc.name);
+
+            let mut entries = vec![];
+            let mut feasts = vec![];
+            for rule in oc.iot_rules {
+                // DreamView / feast steps carry no IoT payload; the app
+                // starts them server-side. Keep the feast and the scene
+                // it chose so that we can run it via the Platform API.
+                if let Some(feast) = OneClickFeast::from_rule(&rule) {
+                    feasts.push(feast);
                     continue;
                 }
-
-                let name = format!("One-Click: {}: {}", group.name, oc.name);
-
-                let mut entries = vec![];
-                for rule in oc.iot_rules {
-                    if let Some(topic) = rule.device_obj.topic {
-                        let msgs = rule.rule.into_iter().map(|r| r.iot_msg).collect();
-                        entries.push(ParsedOneClickEntry { topic, msgs });
-                    }
+                if let Some(topic) = rule.device_obj.topic {
+                    let msgs = rule.rule.into_iter().map(|r| r.iot_msg).collect();
+                    entries.push(ParsedOneClickEntry { topic, msgs });
                 }
-
-                result.push(ParsedOneClick { name, entries });
             }
+
+            result.push(ParsedOneClick {
+                name,
+                entries,
+                feasts,
+            });
         }
-        Ok(result)
     }
+    result
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ParsedOneClick {
     pub name: String,
     pub entries: Vec<ParsedOneClickEntry>,
+    #[serde(default)]
+    pub feasts: Vec<OneClickFeast>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -635,6 +675,12 @@ pub struct OneClick {
     pub group_name: String,
     #[serde(default)]
     pub iot_rules: Vec<OneClickIotRule>,
+    // Fields seen in newer exec-plat/home responses
+    pub component_id: Option<u64>,
+    pub action_type: Option<i64>,
+    pub source_type: Option<i64>,
+    pub all_sort: Option<JsonValue>,
+    pub update_time: Option<u64>,
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone)]
@@ -643,6 +689,7 @@ pub struct OneClick {
 pub struct OneClickIotRule {
     pub device_obj: OneClickIotRuleDevice,
     pub rule: Vec<OneClickIotRuleEntry>,
+    pub cmd_group: Option<i64>,
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone)]
@@ -652,22 +699,13 @@ pub struct OneClickIotRuleEntry {
     #[serde(deserialize_with = "embedded_json", serialize_with = "as_json")]
     pub blue_msg: JsonValue,
     pub cmd_type: u64,
-    #[serde(deserialize_with = "embedded_json", serialize_with = "as_json")]
-    pub cmd_val: OneClickIotRuleEntryCmd,
+    /// The shape depends on cmd_type; see feast.rs for cmdType 52
+    #[serde(deserialize_with = "embedded_json_lenient", serialize_with = "as_json")]
+    pub cmd_val: JsonValue,
     pub device_type: u32,
     #[serde(deserialize_with = "embedded_json", serialize_with = "as_json")]
     pub iot_msg: JsonValue,
-}
-
-#[derive(Deserialize, Serialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-#[cfg_attr(debug_assertions, serde(deny_unknown_fields))]
-pub struct OneClickIotRuleEntryCmd {
-    pub open: Option<u32>,
-    pub scenes_code: Option<u16>,
-    pub scence_id: Option<u16>,
-    pub scenes_str: Option<String>,
-    pub scence_param_id: Option<u16>,
+    pub effect: Option<JsonValue>,
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone)]
@@ -707,6 +745,11 @@ pub struct OneClickIotRuleDevice {
     pub version_soft: Option<String>,
     pub wifi_soft_version: Option<String>,
     pub wifi_hard_version: Option<String>,
+
+    // Fields seen in newer exec-plat/home responses
+    pub segment_count: Option<u64>,
+    pub device_install_count: Option<u64>,
+    pub gateway_id: Option<u64>,
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone)]
@@ -920,6 +963,19 @@ pub fn embedded_json<'de, T: DeserializeOwned, D: serde::de::Deserializer<'de>>(
             "{} {e:#} while processing embedded json text {s}",
             std::any::type_name::<T>()
         ))
+    })
+}
+
+/// Like embedded_json, but never fails: cmdVal and friends vary in shape,
+/// and one odd value must not break the whole response. Text that isn't
+/// JSON is kept as a JSON string; empty text becomes null.
+pub fn embedded_json_lenient<'de, D: serde::de::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<JsonValue, D::Error> {
+    Ok(match JsonValue::deserialize(deserializer)? {
+        JsonValue::String(s) if s.is_empty() => JsonValue::Null,
+        JsonValue::String(s) => serde_json::from_str(&s).unwrap_or(JsonValue::String(s)),
+        other => other,
     })
 }
 
