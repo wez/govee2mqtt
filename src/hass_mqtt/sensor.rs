@@ -244,7 +244,7 @@ impl BatterySensor {
     }
 
     pub fn new(device: &ServiceDevice, state: &StateHandle) -> Self {
-        let unique_id = format!("sensor-{id}-battery", id = topic_safe_id(device));
+        let unique_id = format!("sensor-{id}-gv2mqtt-battery", id = topic_safe_id(device));
 
         Self {
             sensor: SensorConfig {
