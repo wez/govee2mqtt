@@ -225,6 +225,71 @@ impl EntityInstance for CapabilitySensor {
     }
 }
 
+/// Battery level of devices whose settings report one, such as BLE
+/// thermometers/hygrometers behind a gateway (e.g. H5100 via H5151).
+/// The platform API has no battery capability for these devices, but the
+/// undocumented API's device list carries it in deviceSettings.battery.
+pub struct BatterySensor {
+    sensor: SensorConfig,
+    device_id: String,
+    state: StateHandle,
+}
+
+impl BatterySensor {
+    pub fn battery_level(device: &ServiceDevice) -> Option<i64> {
+        device
+            .undoc_device_info
+            .as_ref()
+            .and_then(|info| info.entry.device_ext.device_settings.battery)
+    }
+
+    pub fn new(device: &ServiceDevice, state: &StateHandle) -> Self {
+        let unique_id = format!("sensor-{id}-gv2mqtt-battery", id = topic_safe_id(device));
+
+        Self {
+            sensor: SensorConfig {
+                base: EntityConfig {
+                    availability_topic: availability_topic(),
+                    name: Some("Battery".to_string()),
+                    entity_category: Some("diagnostic".to_string()),
+                    origin: Origin::default(),
+                    device: Device::for_device(device),
+                    unique_id: unique_id.clone(),
+                    device_class: Some("battery"),
+                    icon: None,
+                },
+                state_topic: format!("gv2mqtt/sensor/{unique_id}/state"),
+                state_class: Some(StateClass::Measurement),
+                unit_of_measurement: Some("%"),
+                json_attributes_topic: None,
+            },
+            device_id: device.id.to_string(),
+            state: state.clone(),
+        }
+    }
+}
+
+#[async_trait]
+impl EntityInstance for BatterySensor {
+    async fn publish_config(&self, state: &StateHandle, client: &HassClient) -> anyhow::Result<()> {
+        self.sensor.publish(state, client).await
+    }
+
+    async fn notify_state(&self, client: &HassClient) -> anyhow::Result<()> {
+        let device = self
+            .state
+            .device_by_id(&self.device_id)
+            .await
+            .expect("device to exist");
+
+        if let Some(level) = Self::battery_level(&device) {
+            let value = level.clamp(0, 100).to_string();
+            self.sensor.notify_state(client, &value).await?;
+        }
+        Ok(())
+    }
+}
+
 pub struct DeviceStatusDiagnostic {
     sensor: SensorConfig,
     device_id: String,
