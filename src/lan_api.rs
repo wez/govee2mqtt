@@ -260,22 +260,41 @@ impl LanDevice {
         .await
     }
 
+    /// Returns true if `scene_name` is in the LAN scene catalog of this
+    /// device, with a scene code that `set_scene_by_name` can send.
+    /// Returns false if the catalog cannot be loaded.
+    pub async fn has_scene(&self, scene_name: &str) -> bool {
+        match GoveeUndocumentedApi::get_scenes_for_device(&self.sku).await {
+            Ok(categories) => categories.iter().any(|category| {
+                category.scenes.iter().any(|scene| {
+                    scene.scene_name.eq_ignore_ascii_case(scene_name)
+                        && scene.lan_effect().is_some()
+                })
+            }),
+            Err(err) => {
+                log::warn!("has_scene({scene_name}) for {}: {err:#}", self.device);
+                false
+            }
+        }
+    }
+
     pub async fn set_scene_by_name(&self, scene_name: &str) -> anyhow::Result<()> {
         for category in GoveeUndocumentedApi::get_scenes_for_device(&self.sku).await? {
             for scene in category.scenes {
-                for effect in scene.light_effects {
-                    if scene.scene_name == scene_name && effect.scene_code != 0 {
-                        let encoded = Base64HexBytes::encode_for_sku(
-                            "Generic:Light",
-                            &SetSceneCode::new(effect.scene_code, effect.scence_param),
-                        )?
-                        .base64();
-                        log::info!(
-                            "sending scene packet {encoded:x?} for {scene_name}, code {}",
-                            effect.scene_code
-                        );
-                        return self.send_real(encoded).await;
-                    }
+                if !scene.scene_name.eq_ignore_ascii_case(scene_name) {
+                    continue;
+                }
+                if let Some(effect) = scene.lan_effect() {
+                    let encoded = Base64HexBytes::encode_for_sku(
+                        "Generic:Light",
+                        &SetSceneCode::new(effect.scene_code, effect.scence_param.clone()),
+                    )?
+                    .base64();
+                    log::info!(
+                        "sending scene packet {encoded:x?} for {scene_name}, code {}",
+                        effect.scene_code
+                    );
+                    return self.send_real(encoded).await;
                 }
             }
         }

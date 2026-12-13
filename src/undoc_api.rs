@@ -569,6 +569,32 @@ pub struct LightEffectEntry {
     pub speed_info: JsonValue,
 }
 
+impl LightEffectEntry {
+    /// Scene code 0 usually means that there is no code, except for a
+    /// built-in effect (scene type 0, without parameters), where code 0
+    /// is a real effect: Sunrise, for example on the H6871.
+    fn is_builtin_code_zero(&self) -> bool {
+        self.scene_code == 0 && self.scene_type == 0 && self.scence_param.is_empty()
+    }
+}
+
+impl LightEffectScene {
+    /// Returns the light effect to send via the LAN API, if any: the first
+    /// one with a scene code, or else a built-in effect with code 0.
+    pub fn lan_effect(&self) -> Option<&LightEffectEntry> {
+        self.light_effects
+            .iter()
+            .find(|e| e.scene_code != 0)
+            .or_else(|| {
+                if self.scene_type == 0 {
+                    self.light_effects.iter().find(|e| e.is_builtin_code_zero())
+                } else {
+                    None
+                }
+            })
+    }
+}
+
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(debug_assertions, serde(deny_unknown_fields))]
@@ -954,6 +980,63 @@ mod test {
         let resp: LightEffectLibraryResponse =
             from_json(include_str!("../test-data/light-effect-library-h6072.json")).unwrap();
         k9::assert_matches_snapshot!(format!("{resp:#?}"));
+    }
+
+    #[test]
+    fn lan_effect() {
+        let entry = |code: u16, scene_type: u32, param: &str| {
+            serde_json::json!({
+                "scenceParamId": 1,
+                "scenceName": "",
+                "scenceParam": param,
+                "sceneCode": code,
+                "specialEffect": [],
+                "cmdVersion": null,
+                "sceneType": scene_type,
+                "diyEffectCode": [],
+                "diyEffectStr": "",
+                "rules": [],
+                "speedInfo": {},
+            })
+        };
+        let scene = |scene_type: u32, effects: Vec<serde_json::Value>| -> LightEffectScene {
+            serde_json::from_value(serde_json::json!({
+                "sceneId": 1,
+                "iconUrls": [],
+                "sceneName": "Test",
+                "analyticName": "",
+                "sceneType": scene_type,
+                "sceneCode": 0,
+                "scenceCategoryId": 1,
+                "popUpPrompt": 0,
+                "scenesHint": "",
+                "rule": {},
+                "lightEffects": effects,
+                "voiceUrl": "",
+                "createTime": 0,
+            }))
+            .unwrap()
+        };
+        let code = |s: &LightEffectScene| s.lan_effect().map(|e| e.scene_code);
+
+        // Sunrise and Sunset on the H6871: built-in effects with codes 0 and 1
+        assert_eq!(code(&scene(0, vec![entry(0, 0, "")])), Some(0));
+        assert_eq!(code(&scene(0, vec![entry(1, 0, "")])), Some(1));
+        // A real code wins over a code 0 entry listed before it
+        assert_eq!(
+            code(&scene(0, vec![entry(0, 0, ""), entry(1, 0, "")])),
+            Some(1)
+        );
+        // A parameterized scene needs a real code
+        assert_eq!(
+            code(&scene(2, vec![entry(2104, 2, "owABBQ==")])),
+            Some(2104)
+        );
+        assert_eq!(code(&scene(2, vec![entry(0, 2, "owABBQ==")])), None);
+        assert_eq!(code(&scene(0, vec![entry(0, 0, "owABBQ==")])), None);
+        // Code 0 only counts for built-in scenes
+        assert_eq!(code(&scene(2, vec![entry(0, 0, "")])), None);
+        assert_eq!(code(&scene(0, vec![])), None);
     }
 
     #[test]

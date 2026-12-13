@@ -76,14 +76,10 @@ impl LanControlCommand {
                 let mut scene_code_by_name = BTreeMap::new();
                 for category in GoveeUndocumentedApi::get_scenes_for_device(&device.sku).await? {
                     for scene in category.scenes {
-                        for effect in scene.light_effects {
-                            if effect.scene_code != 0 {
-                                scene_code_by_name.insert(
-                                    Uncased::new(scene.scene_name),
-                                    SetSceneCode::new(effect.scene_code, effect.scence_param),
-                                );
-                                break;
-                            }
+                        if let Some(effect) = scene.lan_effect() {
+                            let code =
+                                SetSceneCode::new(effect.scene_code, effect.scence_param.clone());
+                            scene_code_by_name.insert(Uncased::new(scene.scene_name), code);
                         }
                     }
                 }
