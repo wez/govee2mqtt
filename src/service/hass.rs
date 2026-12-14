@@ -274,6 +274,9 @@ const TRANSITION_TARGET_STEPS: usize = 10;
 /// ...and never exceed this many, regardless of how long the transition is.
 const TRANSITION_MAX_STEPS: usize = 20;
 
+/// The brightness that a transition starts from when the device is off
+const TRANSITION_FROM_OFF: u8 = 1;
+
 /// Clamp a caller supplied transition duration to a sane range.
 pub fn clamp_transition_seconds(seconds: f64) -> f64 {
     if seconds.is_finite() {
@@ -304,7 +307,12 @@ pub fn transition_plan(duration: Duration) -> (usize, Duration) {
         interval = TRANSITION_MIN_INTERVAL;
     }
 
-    let steps = ((secs / interval.as_secs_f64()).floor() as usize).max(1);
+    let steps = (secs / interval.as_secs_f64()).floor() as usize;
+    if steps == 0 {
+        // Too short for a step: go straight to the final value, rather
+        // than make the change wait for longer than was asked for
+        return (1, Duration::ZERO);
+    }
     (steps, interval)
 }
 
@@ -363,9 +371,18 @@ async fn ramp_brightness(
     let (steps, interval) = transition_plan(duration);
     let values = ramp_values(from, to, steps);
 
-    for value in values {
-        if interval > Duration::ZERO {
-            tokio::time::sleep(interval).await;
+    // Each value has its point in time, measured from the start: a step
+    // takes a while, as it waits for the device to report the new
+    // brightness, and that must not add to the length of the transition.
+    // Rounding can leave fewer values than steps; they are spread over
+    // the same time.
+    let total = interval * steps as u32;
+    let start = tokio::time::Instant::now();
+    let count = values.len() as u32;
+
+    for (n, value) in values.into_iter().enumerate() {
+        if total > Duration::ZERO {
+            tokio::time::sleep_until(start + total * (n as u32 + 1) / count).await;
         }
         let Some(device) = state
             .resolve_device_for_transition(device_id, generation)
@@ -430,6 +447,17 @@ async fn mqtt_light_command(
             // Color is part of the final state of the command, but has no
             // ramp primitive either, so it is applied immediately at the
             // start of the brightness ramp; see `ramp_brightness`.
+            let is_off = device.device_state().is_none_or(|s| !s.on);
+            let sets_color = command.color.is_some() || command.color_temp.is_some();
+            if is_off && sets_color {
+                // Setting the color powers the device on at the
+                // brightness that it had when it was switched off, so
+                // take it to where the ramp starts first
+                state
+                    .device_set_brightness(&device, TRANSITION_FROM_OFF)
+                    .await
+                    .context("mqtt_light_command: state.device_set_brightness")?;
+            }
             if let Some(color) = &command.color {
                 state
                     .device_set_color_rgb(&device, color.r, color.g, color.b)
@@ -447,7 +475,7 @@ async fn mqtt_light_command(
                 .device_state()
                 .filter(|s| s.on)
                 .map(|s| s.brightness)
-                .unwrap_or(1);
+                .unwrap_or(TRANSITION_FROM_OFF);
 
             log::info!("Transitioning {device} brightness {from} -> {target} over {duration:?}");
 
@@ -953,9 +981,10 @@ mod tests {
         assert_eq!(steps, 3);
         assert_eq!(interval, Duration::from_secs(1));
 
-        // Anything shorter than one step degrades to a single final set
-        let (steps, _) = transition_plan(Duration::from_millis(500));
-        assert_eq!(steps, 1);
+        // Anything shorter than one step degrades to a single final set,
+        // which is not made to wait
+        let plan = transition_plan(Duration::from_millis(500));
+        assert_eq!(plan, (1, Duration::ZERO));
         let (steps, interval) = transition_plan(Duration::ZERO);
         assert_eq!((steps, interval), (1, Duration::ZERO));
     }
