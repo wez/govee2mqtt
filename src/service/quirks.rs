@@ -183,6 +183,10 @@ fn load_quirks() -> HashMap<String, Quirk> {
         // Color temperature is more restrictive than the fallback range
         // <https://github.com/wez/govee2mqtt/issues/511>
         Quirk::lan_api_capable_light("H6022", BULB).with_color_temp_range(2700, 6500),
+        // The white light of the H60B0 uplighter floor lamp spans
+        // 2700K - 6500K. Asked for a value outside of that over the LAN
+        // API, it goes dark rather than to its warmest or coldest white.
+        Quirk::lan_api_capable_light("H60B0", FLOOR_LAMP).with_color_temp_range(2700, 6500),
         Quirk::lan_api_capable_light("H610A", STRIP),
         // At the time of writing, the metadata
         // returned by Govee is completely bogus for this
@@ -348,4 +352,18 @@ fn load_quirks() -> HashMap<String, Quirk> {
 
 pub fn resolve_quirk(sku: &str) -> Option<&'static Quirk> {
     QUIRKS.get(sku)
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn h60b0_has_its_real_color_temp_range() {
+        let quirk = resolve_quirk("H60B0").expect("H60B0 quirk");
+        assert_eq!(quirk.color_temp_range, Some((2700, 6500)));
+        assert!(quirk.lan_api_capable);
+        assert!(quirk.supports_rgb);
+        assert!(quirk.supports_brightness);
+    }
 }
