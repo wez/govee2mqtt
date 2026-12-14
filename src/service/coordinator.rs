@@ -16,6 +16,7 @@ use tokio::sync::OwnedSemaphorePermit;
 /// be rather chaotic.
 pub struct Coordinator {
     device: Device,
+    control_generation: u64,
 
     // These fields are not unused; we are keeping them
     // alive until we drop at which point they release
@@ -29,14 +30,22 @@ pub struct Coordinator {
 impl Coordinator {
     pub fn new(
         device: Device,
+        control_generation: u64,
         permit: OwnedSemaphorePermit,
         trigger_poll: OneShotSender<()>,
     ) -> Self {
         Self {
             device,
+            control_generation,
             permit,
             trigger_poll,
         }
+    }
+
+    /// Identifies the control request that this Coordinator was
+    /// created for. See `State::resolve_device_for_transition`.
+    pub fn control_generation(&self) -> u64 {
+        self.control_generation
     }
 }
 

@@ -19,6 +19,9 @@ use tokio::time::{sleep, Duration};
 pub struct State {
     devices_by_id: Mutex<HashMap<String, Device>>,
     semaphore_by_id: Mutex<HashMap<String, Arc<Semaphore>>>,
+    /// Counts the control requests made for each device, so that a
+    /// brightness transition can tell when a newer request supersedes it.
+    control_generation_by_id: Mutex<HashMap<String, u64>>,
     lan_client: Mutex<Option<LanClient>>,
     platform_client: Mutex<Option<GoveeApiClient>>,
     undoc_client: Mutex<Option<GoveeUndocumentedApi>>,
@@ -101,6 +104,49 @@ impl State {
             .resolve_device(label)
             .await
             .ok_or_else(|| anyhow::anyhow!("device '{label}' not found"))?;
+
+        // Advance the generation before waiting for the permit, so that
+        // a running transition stops at its next step instead of making
+        // this request wait for the whole transition to finish.
+        let generation = {
+            let mut generations = self.control_generation_by_id.lock().await;
+            let generation = generations.entry(device.id.clone()).or_insert(0);
+            *generation += 1;
+            *generation
+        };
+
+        self.coordinate(device, generation).await
+    }
+
+    /// Resolve a device on behalf of a transition that was started by
+    /// the control request identified by `generation`.
+    /// Returns None if a newer control request has been made for the
+    /// device since then, in which case the transition must stop.
+    pub async fn resolve_device_for_transition(
+        self: &Arc<Self>,
+        id: &str,
+        generation: u64,
+    ) -> anyhow::Result<Option<Coordinator>> {
+        let device = self
+            .device_by_id(id)
+            .await
+            .ok_or_else(|| anyhow::anyhow!("device '{id}' not found"))?;
+        let coordinator = self.coordinate(device, generation).await?;
+
+        // Check only once we hold the permit: a newer request may have
+        // arrived while we were waiting for it.
+        let current = self.control_generation_by_id.lock().await.get(id).copied();
+        if current != Some(generation) {
+            return Ok(None);
+        }
+        Ok(Some(coordinator))
+    }
+
+    async fn coordinate(
+        self: &Arc<Self>,
+        device: Device,
+        generation: u64,
+    ) -> anyhow::Result<Coordinator> {
         let semaphore = self.semaphore_for_device(&device).await;
         let permit = semaphore.acquire_owned().await?;
         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -115,7 +161,7 @@ impl State {
             state.poll_after_control(device_id).await
         });
 
-        Ok(Coordinator::new(device, permit, tx))
+        Ok(Coordinator::new(device, generation, permit, tx))
     }
 
     /// Resolve a device using its name, computed name, id or label,
@@ -697,4 +743,85 @@ pub fn sort_and_dedup_scenes(mut scenes: Vec<String>) -> Vec<String> {
     scenes.sort_by_key(|s| s.to_ascii_lowercase());
     scenes.dedup();
     scenes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ID: &str = "AA:BB:CC:DD:EE:FF:00:11";
+
+    async fn state_with_device() -> StateHandle {
+        let state = Arc::new(State::new());
+        drop(state.device_mut("H6022", ID).await);
+        state
+    }
+
+    #[tokio::test]
+    async fn newer_control_request_supersedes_transition() {
+        let state = state_with_device().await;
+        let generation = state
+            .resolve_device_for_control(ID)
+            .await
+            .unwrap()
+            .control_generation();
+
+        // The steps of a transition do not supersede the transition itself
+        for _ in 0..2 {
+            assert!(state
+                .resolve_device_for_transition(ID, generation)
+                .await
+                .unwrap()
+                .is_some());
+        }
+
+        drop(state.resolve_device_for_control(ID).await.unwrap());
+        assert!(state
+            .resolve_device_for_transition(ID, generation)
+            .await
+            .unwrap()
+            .is_none());
+    }
+
+    /// A control request must not have to wait for a transition to finish:
+    /// it gets the device as soon as the step that is in flight completes,
+    /// and the transition stops rather than carrying on afterwards.
+    #[tokio::test]
+    async fn waiting_control_request_stops_transition() {
+        let state = state_with_device().await;
+        let generation = state
+            .resolve_device_for_control(ID)
+            .await
+            .unwrap()
+            .control_generation();
+
+        let step_in_flight = state
+            .resolve_device_for_transition(ID, generation)
+            .await
+            .unwrap()
+            .unwrap();
+
+        let waiting = tokio::spawn({
+            let state = state.clone();
+            async move {
+                state
+                    .resolve_device_for_control(ID)
+                    .await
+                    .unwrap()
+                    .control_generation()
+            }
+        });
+        while state.control_generation_by_id.lock().await.get(ID) == Some(&generation) {
+            tokio::task::yield_now().await;
+        }
+        assert!(!waiting.is_finished());
+
+        drop(step_in_flight);
+        assert_eq!(waiting.await.unwrap(), generation + 1);
+        assert!(state
+            .resolve_device_for_transition(ID, generation)
+            .await
+            .unwrap()
+            .is_none());
+    }
 }
